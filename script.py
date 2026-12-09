@@ -25,6 +25,7 @@ PIECE_CHARS = 3500              # characters of story sent per request
 MIN_MATCH = 0.97                # how closely a paragraph's lines must match its source text
 PAUSE_RANGE = (150, 1500)       # allowed pause after a line, in ms
 DEFAULT_PAUSE_MS = 350
+LLM_TIMEOUT_S = 150             # per request; a stalled request moves on to the next model
 
 DEFAULT_LLM_URL = "http://127.0.0.1:20128/v1"     # OmniRoute
 DEFAULT_LLM_MODEL = "ddgw/tinfoil/gpt-oss-120b"   # free; fast with good speaker attribution (see WORKLOG)
@@ -61,7 +62,8 @@ def llm_client(base_url, key_file=None):
     key = os.environ.get("LLM_API_KEY", "")
     if key_file:
         key = Path(key_file).expanduser().read_text(encoding="utf-8").strip()
-    return OpenAI(base_url=base_url, api_key=key or "none", timeout=300)
+    # no client retries: script_chapter tries the next model instead
+    return OpenAI(base_url=base_url, api_key=key or "none", timeout=LLM_TIMEOUT_S, max_retries=0)
 
 
 def parse_lines(reply):
@@ -180,10 +182,12 @@ def script_chapter(client, models, paragraphs, known_speakers):
     """
     lines, fallbacks = [], 0
     scripted = set()
-    for group in pieces(paragraphs):
+    groups = pieces(paragraphs)
+    for n, group in enumerate(groups, 1):
         texts = [paragraphs[i] for i in group]
         best = None
         for model in models:
+            print(f"      piece {n}/{len(groups)} ({sum(map(len, texts)):,} chars): {model}", flush=True)
             try:
                 got, missed = checked_lines(ask_for_lines(client, model, texts, group[0], known_speakers),
                                             texts, group[0])
