@@ -264,8 +264,16 @@ def one_voice_plan(args, text):
 
 # ---------- Scripts (multi-voice) ----------
 
+SERIES_CAST = "series.cast.txt"
+
+
 def cast_path_for(args):
-    return args.epub.with_name(f"{args.epub.stem}.cast.txt")
+    """--cast if given; else series.cast.txt in the book's folder (shared by a series' volumes,
+    so characters keep their voices from book to book); else <book>.cast.txt."""
+    if args.cast:
+        return args.cast
+    series = args.epub.with_name(SERIES_CAST)
+    return series if series.exists() else args.epub.with_name(f"{args.epub.stem}.cast.txt")
 
 
 def script_dir_for(args):
@@ -287,22 +295,42 @@ def chapter_scripts(args, cleaned, numbers, narrator_voice):
     script_dir = script_dir_for(args)
     cast_file = cast_path_for(args)
     cast = script.load_cast(cast_file)
-    known = {name for key, (name, _) in cast.items() if name != script.NARRATOR}
     scripts = {}
     for number in numbers:
         paragraphs = cleaned[number].paragraphs
+        known = {name for name, value in cast.values() if name != script.NARRATOR}
         t0 = time.monotonic()
         lines, unknown, made = script.load_or_make_script(client, models, script_dir, number, paragraphs, known)
         scripts[number] = lines
-        added = script.cast_speakers(cast, lines, narrator_voice)
-        script.write_cast(cast_file, cast)
+        added = keep_voices(client, models, cast, cast_file, lines, narrator_voice)
         if made:
             spoken = [line for line in lines if not line.get("scene_break")]
             dialogue = sum(line["speaker"] != script.NARRATOR for line in spoken)
             print(f"  [{number}] scripted: {len(spoken)} lines, {dialogue} dialogue, "
-                  f"{unknown} quote(s) with no speaker found (narrated), {time.monotonic() - t0:.0f}s"
-                  + (f"; new voices: {', '.join(added)}" if added else ""), flush=True)
+                  f"{unknown} quote(s) with no speaker found (narrated), {time.monotonic() - t0:.0f}s", flush=True)
+        for name, value in added:
+            print(f"      cast: {name} = {value}", flush=True)
     return scripts, cast
+
+
+def keep_voices(client, models, cast, cast_file, lines, narrator_voice):
+    """Cast the new speakers in `lines` and append them to the cast file; returns the rows added.
+
+    A new name the LLM recognises as a character already cast becomes an alias, so the
+    character keeps one voice. Existing entries are never changed.
+    """
+    new = list(dict.fromkeys(line["speaker"] for line in lines if line.get("speaker")   # first-seen order
+                             and script.speaker_key(line["speaker"]) not in cast
+                             and not line["speaker"].startswith("Unknown")))
+    known = {name for name, _ in cast.values() if name != script.NARRATOR and not name.startswith("Unknown")}
+    aliases = script.find_aliases(client, models, new, known, lines)
+    rows = []
+    for name, same_as in aliases.items():
+        cast[script.speaker_key(name)] = (name, same_as)
+        rows.append((name, same_as))
+    rows += script.cast_speakers(cast, lines, narrator_voice)
+    script.append_cast(cast_file, rows)
+    return rows
 
 
 def cmd_script(args):
@@ -490,6 +518,9 @@ def parse_args():
                        help=f"model to try when the first fails (default {script.FALLBACK_LLM_MODEL}; '' for none)")
         p.add_argument("--llm-key-file", default=os.environ.get("LLM_API_KEY_FILE"),
                        help="file holding the API key (default: $LLM_API_KEY_FILE; or set $LLM_API_KEY)")
+        p.add_argument("--cast", type=Path,
+                       help=f"cast file (default: {SERIES_CAST} in the book's folder if there is one, "
+                            "so a series shares voices; else <book>.cast.txt)")
 
     convert = sub.add_parser("convert", help="speak the book into .m4b files")
     add_common(convert)
@@ -509,7 +540,7 @@ def parse_args():
     add_common(scr)
     add_speech(scr)
     add_llm(scr)
-    scr.add_argument("--voice", help="narrator's voice (default: bm_george)")
+    scr.add_argument("--voice", help="narrator's voice for a new cast file (default: bm_george)")
     scr.add_argument("--chapters", help="only these chapters, e.g. 1-3")
 
     sample = sub.add_parser("sample", help="speak the same short passage in each voice, to compare them")

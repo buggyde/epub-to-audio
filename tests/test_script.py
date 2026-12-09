@@ -89,18 +89,37 @@ class ScriptTests(unittest.TestCase):
         lines = [{"speaker": "JI NING", "gender": "male"}, {"speaker": "Ji Ning"},
                  {"speaker": "Yu Wei", "gender": "female"}, {"speaker": "Unknown male", "gender": "male"}]
         added = script.cast_speakers(cast, lines, "bm_lewis")
-        self.assertEqual(added, ["JI NING", "Yu Wei", "Unknown male"])
+        self.assertEqual([name for name, _ in added], [script.NARRATOR, "JI NING", "Yu Wei", "Unknown male"])
         voices = [voice for _, voice in cast.values()]
         self.assertEqual(voices.count("bm_lewis"), 1)           # only the narrator has it
         self.assertEqual(len(set(voices)), len(voices))
 
-    def test_cast_file_round_trip(self):
+    def test_cast_file_only_grows_and_keeps_edits(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "book.cast.txt"
             cast = {}
-            script.cast_speakers(cast, [{"speaker": "Ji Ning", "gender": "male"}], "bm_george")
-            script.write_cast(path, cast)
+            script.append_cast(path, script.cast_speakers(cast, [{"speaker": "Ji Ning", "gender": "male"}], "bm_george"))
             self.assertEqual(script.load_cast(path), cast)
+            # the owner changes Ji Ning's voice and adds a note; a later chapter brings a new speaker
+            path.write_text(path.read_text().replace("Ji Ning = bm_lewis", "Ji Ning = am_onyx  # my pick"))
+            cast = script.load_cast(path)
+            script.append_cast(path, script.cast_speakers(cast, [{"speaker": "Ji Ning"}, {"speaker": "Yu Wei"}],
+                                                          "bm_george"))
+            text = path.read_text()
+            self.assertIn("Ji Ning = am_onyx  # my pick", text)
+            self.assertEqual(script.voice_for(script.load_cast(path), "Ji Ning"), "am_onyx")
+            self.assertEqual(text.count("Ji Ning"), 1)
+
+    def test_aliases_only_point_earlier(self):
+        reply = json.dumps({"Lord of Cui Palace": "Lord Cui", "Lord Cui": "Lord of Cui Palace",
+                            "Ning": "ji ning", "Stranger": None, "Bao": "Nobody"})
+        lines = [{"speaker": "Lord Cui", "text": "Wake up."}, {"speaker": "Lord of Cui Palace", "text": "Hm."}]
+        aliases = script.find_aliases(FakeClient(reply), ["m"], ["Lord Cui", "Lord of Cui Palace", "Ning",
+                                                               "Stranger", "Bao"], {"Ji Ning"}, lines)
+        self.assertEqual(aliases, {"Lord of Cui Palace": "Lord Cui", "Ning": "Ji Ning"})
+
+    def test_aliases_failure_means_no_aliases(self):
+        self.assertEqual(script.find_aliases(FakeClient(RuntimeError("down")), ["m"], ["A"], {"B"}, []), {})
 
     def test_alias_shares_a_voice(self):
         cast = {}

@@ -1,0 +1,55 @@
+"""Offline tests for epub2audiobook's casting glue: python3 -m unittest discover tests"""
+import json
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import epub2audiobook as cli         # noqa: E402
+import script                        # noqa: E402
+from test_script import FakeClient   # noqa: E402
+
+
+class CastTests(unittest.TestCase):
+    def test_series_cast_is_shared_when_present(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            book = Path(tmp) / "Martial Peak 2.epub"
+            args = SimpleNamespace(epub=book, cast=None)
+            self.assertEqual(cli.cast_path_for(args).name, "Martial Peak 2.cast.txt")
+            (Path(tmp) / cli.SERIES_CAST).write_text("")
+            self.assertEqual(cli.cast_path_for(args).name, cli.SERIES_CAST)
+            args.cast = Path(tmp) / "mine.txt"
+            self.assertEqual(cli.cast_path_for(args), args.cast)
+
+    def test_same_chapter_alias_shares_a_voice(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "book.cast.txt"
+            lines = [{"speaker": "Lord Cui", "gender": "male", "text": "Wake up."},
+                     {"speaker": "Lord of Cui Palace", "gender": "male", "text": "Hm."},
+                     {"speaker": "Unknown male", "gender": "male", "text": "Faster!"}]
+            client = FakeClient(json.dumps({"Lord of Cui Palace": "Lord Cui"}))
+            cli.keep_voices(client, ["m"], {}, path, lines, "bm_george")
+            cast = script.load_cast(path)
+            self.assertEqual(cast[script.speaker_key("Lord of Cui Palace")][1], "Lord Cui")
+            self.assertEqual(script.voice_for(cast, "Lord of Cui Palace"), script.voice_for(cast, "Lord Cui"))
+            self.assertNotEqual(script.voice_for(cast, "Lord Cui"), "bm_george")
+
+    def test_returning_character_keeps_voice_in_next_chapter(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "book.cast.txt"
+            cli.keep_voices(FakeClient(), ["m"], {}, path, [{"speaker": "Ji Ning", "text": "Hi."}], "bm_george")
+            first = script.voice_for(script.load_cast(path), "Ji Ning")
+            cast = script.load_cast(path)
+            cli.keep_voices(FakeClient(json.dumps({"Yu Wei": None})), ["m"], cast, path,
+                            [{"speaker": "Yu Wei", "gender": "female", "text": "Yes."},
+                             {"speaker": "JI NING", "text": "No."}], "bm_lewis")
+            cast = script.load_cast(path)
+            self.assertEqual(script.voice_for(cast, "Ji Ning"), first)
+            self.assertEqual(script.voice_for(cast, script.NARRATOR), "bm_george")   # first narrator stays
+
+
+if __name__ == "__main__":
+    unittest.main()

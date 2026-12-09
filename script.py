@@ -121,15 +121,20 @@ def llm_client(base_url, key_file=None):
     return OpenAI(base_url=base_url, api_key=key or "none", timeout=LLM_TIMEOUT_S, max_retries=0)
 
 
-def parse_speakers(reply):
-    """{quote id: {speaker, gender, delivery}} from a model reply (fences and chatter ignored)."""
+def json_object(reply):
+    """The JSON object in a model reply (code fences and chatter around it are ignored)."""
     start, end = reply.find("{"), reply.rfind("}")
     if start < 0 or end < start:
         raise ValueError("no JSON object in reply")
     found = json.loads(reply[start:end + 1])
     if not isinstance(found, dict):
         raise ValueError("reply is not an object")
-    return {str(k).strip("<> "): v for k, v in found.items() if isinstance(v, dict)}
+    return found
+
+
+def parse_speakers(reply):
+    """{quote id: {speaker, gender, delivery}} from a model reply."""
+    return {str(k).strip("<> "): v for k, v in json_object(reply).items() if isinstance(v, dict)}
 
 
 def ask_for_speakers(client, model, numbered_paragraphs, known_speakers):
@@ -296,11 +301,15 @@ def load_cast(path):
 def cast_speakers(cast, lines, narrator_voice):
     """Give every new speaker in `lines` a voice, rotating through the male or female voices.
 
-    Returns the names added. The narrator's voice is never given to a character.
+    Returns [(name, voice)] added. Speakers already in the cast keep their voice, always; the
+    narrator's voice is never given to a character.
     """
-    cast.setdefault(speaker_key(NARRATOR), (NARRATOR, narrator_voice))
-    used = Counter(voice for _, voice in cast.values())
     added = []
+    if speaker_key(NARRATOR) not in cast:
+        cast[speaker_key(NARRATOR)] = (NARRATOR, narrator_voice)
+        added.append((NARRATOR, narrator_voice))
+    narrator_voice = voice_for(cast, NARRATOR)
+    used = Counter(voice for _, voice in cast.values())
     for line in lines:
         name = line.get("speaker")
         if not name or speaker_key(name) in cast:
@@ -310,7 +319,7 @@ def cast_speakers(cast, lines, narrator_voice):
         voice = min(pool, key=lambda v: (used[v], pool.index(v)))   # least used, in pool order
         cast[speaker_key(name)] = (name, voice)
         used[voice] += 1
-        added.append(name)
+        added.append((name, voice))
     return added
 
 
@@ -328,15 +337,74 @@ def voice_for(cast, speaker):
     return narrator
 
 
-def write_cast(path, cast):
-    """Write the cast file, narrator first, then speakers in the order they were cast."""
-    rows = sorted(cast.values(), key=lambda row: row[0] != NARRATOR)
-    width = max(len(name) for name, _ in rows)
-    text = ["# Voice for each speaker. Edit freely; re-run convert to apply (scripts are kept).",
-            "# Kokoro voices: bm_ bf_ (British), am_ af_ (American); m = male, f = female.",
-            "# Two names for one character: put the other name instead of a voice (Lord of Cui Palace = Lord Cui)."]
-    text += [f"{name:<{width}} = {voice}" for name, voice in rows]
-    path.write_text("\n".join(text) + "\n", encoding="utf-8")
+CAST_HEADER = """# Voice for each speaker. Edit freely; re-run convert to apply (scripts are kept).
+# New speakers are added at the end; lines already here are never changed by the program.
+# Kokoro voices: bm_ bf_ (British), am_ af_ (American); m = male, f = female.
+# Two names for one character: put the other name instead of a voice (Lord of Cui Palace = Lord Cui).
+"""
+
+
+def append_cast(path, rows):
+    """Add (name, voice or other name) rows to the end of the cast file, creating it if needed.
+
+    Only appends, so voices already given, and anything the user edited, stay as they are.
+    """
+    if not rows:
+        return
+    text = "" if path.exists() else CAST_HEADER
+    if path.exists() and not path.read_text(encoding="utf-8").endswith("\n"):
+        text = "\n"
+    text += "".join(f"{name} = {value}\n" for name, value in rows)
+    with path.open("a", encoding="utf-8") as f:
+        f.write(text)
+
+
+# ---------- Same character, another name ----------
+
+ALIAS_PROMPT = """These speaker names are in an audiobook of a novel, earliest first:
+{known}
+
+These names are new in the latest chapter, with some of their lines:
+{new}
+
+For each new name, is it another name for a character listed EARLIER in the first list (a title,
+surname, nickname or longer form, e.g. "Lord of Cui Palace" is "Lord Cui", "Ning" is "Ji Ning")?
+Only say so when the lines make it clear. Return ONLY a JSON object mapping each new name to that
+earlier name exactly as written in the first list, or null if it is a different character."""
+
+
+def find_aliases(client, models, new_names, known_names, lines):
+    """{new name: earlier name} for new speakers the model says are characters seen before.
+
+    `new_names` is in first-seen order; a new name may also match a new name seen before it
+    in the same chapter. A name only ever points at an earlier one, so there are no loops.
+    """
+    if len(new_names) + len(known_names) < 2 or not new_names:
+        return {}
+    said = {}
+    for line in lines:
+        if line.get("speaker") in new_names and len(said.setdefault(line["speaker"], [])) < 3:
+            said[line["speaker"]].append(line["text"][:150])
+    new = "\n".join(f"- {name}: " + " / ".join(said.get(name, [])) for name in new_names)
+    candidates = sorted(known_names) + list(new_names)
+    prompt = ALIAS_PROMPT.replace("{known}", "\n".join(f"- {name}" for name in candidates))
+    prompt = prompt.replace("{new}", new)
+    order = {speaker_key(name): i for i, name in enumerate(candidates)}   # known names count as earliest
+    for model in models:
+        try:
+            reply = client.chat.completions.create(model=model, temperature=0,
+                                                   messages=[{"role": "user", "content": prompt}])
+            found = json_object(reply.choices[0].message.content or "")
+        except Exception as err:   # no answer: everyone new simply gets their own voice
+            print(f"      {model}: {type(err).__name__}: {str(err)[:120]}", flush=True)
+            continue
+        aliases = {}
+        for new_name, old in found.items():
+            target = speaker_key(str(old or ""))
+            if new_name in new_names and target in order and order[target] < order[speaker_key(new_name)]:
+                aliases[new_name] = candidates[order[target]]
+        return aliases
+    return {}
 
 
 # ---------- Speaking ----------
