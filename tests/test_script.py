@@ -12,53 +12,77 @@ import textprep    # noqa: E402
 
 PARAGRAPHS = [
     "“Faster!” a soldier barked.",
-    "Ji Ning stared at the sky. “So this is the Netherworld?” he murmured.",
+    "“Your life was bitter,” Lord Cui said softly. “But bitterness didn’t twist you…”",
     textprep.SCENE_BREAK,
-    "The night was quiet.",
+    "The sign read “Hall of Judgement” in old letters.",
+    "“And this one runs on",
 ]
 
 
 class FakeClient:
-    """Stands in for the OpenAI client; returns the replies given, in turn."""
+    """Stands in for the OpenAI client; returns the replies given, in turn, and keeps the prompts."""
     def __init__(self, *replies):
-        self.replies = list(replies)
+        self.replies, self.prompts = list(replies), []
         self.chat = SimpleNamespace(completions=SimpleNamespace(create=self.create))
 
-    def create(self, **_):
+    def create(self, messages, **_):
+        self.prompts.append(messages[0]["content"])
         reply = self.replies.pop(0)
         if isinstance(reply, Exception):
             raise reply
         return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content=reply))])
 
 
-GOOD = json.dumps([
-    {"p": 0, "speaker": "Unknown male", "gender": "male", "text": "Faster!", "delivery": "angry shout",
-     "pause_after_ms": 200},
-    {"p": 0, "speaker": "NARRATOR", "text": "a soldier barked.", "pause_after_ms": 9999},
-    {"p": 1, "speaker": "NARRATOR", "text": "Ji Ning stared at the sky."},
-    {"p": 1, "speaker": "JI NING", "gender": "male", "text": "So this is the Netherworld?", "delivery": "dazed"},
-    {"p": 1, "speaker": "narrator", "text": "he murmured."},
-])
-REWRITTEN = json.dumps([{"p": 3, "speaker": "NARRATOR", "text": "It was a silent, peaceful night."}])
+FIRST = "```json\n" + json.dumps({
+    "q1": {"speaker": "Unknown male", "gender": "male", "delivery": "angry shout"},
+    "q2": {"speaker": "LORD CUI", "gender": "male", "delivery": "soft"},
+    "<q3>": {"speaker": "Lord Cui", "gender": "male"},
+}) + "\n```"
+SECOND = json.dumps({"q4": {"speaker": "narrator"}})   # q5 left out on purpose
+
+
+class SplitTests(unittest.TestCase):
+    def test_spans_cover_paragraph_and_keep_punctuation(self):
+        p = "“Eighteen years. Dead.” Lord Cui sighed. “Rare,” he said, “very rare.”"
+        spans = script.split_quotes(p)
+        self.assertEqual("".join(p[a:b] for a, b, _ in spans), p)
+        self.assertEqual([q for _, _, q in spans], [True, False, True, False, True])
+
+    def test_unclosed_quote_runs_to_end(self):
+        self.assertEqual(script.split_quotes("He said: “and then"), [(0, 9, False), (9, 18, True)])
+
+    def test_pieces_split_at_scene_breaks(self):
+        self.assertEqual(script.pieces(PARAGRAPHS), [[0, 1], [3, 4]])
 
 
 class ScriptTests(unittest.TestCase):
-    def test_pieces_split_at_scene_breaks(self):
-        self.assertEqual(script.pieces(PARAGRAPHS), [[0, 1], [3]])
+    def script(self, *replies, models=("m",)):
+        client = FakeClient(*replies)
+        lines, unknown = script.script_chapter(client, list(models), PARAGRAPHS, set())
+        return client, lines, unknown
 
-    def test_good_lines_kept_and_rewrites_fall_back(self):
-        client = FakeClient("```json\n" + GOOD + "\n```", REWRITTEN)
-        lines, fallbacks = script.script_chapter(client, ["m"], PARAGRAPHS, set())
-        self.assertEqual(fallbacks, 1)                          # paragraph 3 was rewritten by the model
-        self.assertEqual(lines[-1]["text"], "The night was quiet.")
-        self.assertTrue(lines[-2]["scene_break"])
-        self.assertEqual(lines[1]["pause_after_ms"], script.PAUSE_RANGE[1])   # clamped
-        self.assertEqual(lines[4]["speaker"], script.NARRATOR)                # 'narrator' normalised
+    def test_text_is_always_the_books_words(self):
+        _, lines, _ = self.script(FIRST, SECOND)
+        spoken = " ".join(line["text"] for line in lines if not line.get("scene_break"))
+        book = " ".join(p for p in PARAGRAPHS if p != textprep.SCENE_BREAK)
+        self.assertEqual(script.QUOTE_MARKS.sub("", book).split(), spoken.split())
+
+    def test_speakers_merging_and_fallback(self):
+        client, lines, unknown = self.script(FIRST, SECOND)
+        self.assertIn("<q1> “Faster!”", client.prompts[0])
+        self.assertEqual(unknown, 1)                                  # q5 not answered: narrated
+        by_text = {line.get("text"): line for line in lines}
+        self.assertEqual(by_text["Faster!"]["speaker"], "Unknown male")
+        self.assertEqual(by_text["Your life was bitter,"]["speaker"], "LORD CUI")
+        self.assertEqual(by_text["But bitterness didn’t twist you…"]["pause_after_ms"],
+                         script.PARAGRAPH_END_MS + script.TRAILING_EXTRA_MS)
+        # a quote that isn't speech joins the narration around it as one line
+        self.assertIn("The sign read Hall of Judgement in old letters.", by_text)
+        self.assertTrue(any(line.get("scene_break") for line in lines))
 
     def test_failing_model_falls_back_to_next(self):
-        client = FakeClient(RuntimeError("rate limited"), GOOD, REWRITTEN, REWRITTEN)
-        lines, fallbacks = script.script_chapter(client, ["a", "b"], PARAGRAPHS, set())
-        self.assertIn("JI NING", {line.get("speaker") for line in lines})
+        _, lines, unknown = self.script(RuntimeError("rate limited"), FIRST, SECOND, SECOND, models=("a", "b"))
+        self.assertIn("Unknown male", {line.get("speaker") for line in lines})
 
     def test_casting_is_case_insensitive_and_skips_narrator_voice(self):
         cast = {}
@@ -79,14 +103,14 @@ class ScriptTests(unittest.TestCase):
             self.assertEqual(script.load_cast(path), cast)
 
     def test_plan_uses_voices_pauses_and_speech_rules(self):
-        lines, _ = script.script_chapter(FakeClient(GOOD, REWRITTEN), ["m"], PARAGRAPHS, set())
+        _, lines, _ = self.script(FIRST, SECOND)
         cast = {}
         script.cast_speakers(cast, lines, "bm_george")
-        plan = script.plan_script(lines, cast, ["Chapter one"], textprep.Fixes(say_as={"Ji": "Jee"}))
+        plan = script.plan_script(lines, cast, ["Chapter one"], textprep.Fixes(say_as={"Cui": "Tsway"}))
         self.assertEqual(plan[0], ("bm_george", 1.0, "Chapter one"))
         self.assertEqual(plan[2][1], 1.05)                       # 'angry shout' is a little faster
         spoken = [item[2] for item in plan if not isinstance(item, int)]
-        self.assertIn("Jee Ning stared at the sky.", spoken)    # fixes file respellings still apply
+        self.assertIn("Tsway", " ".join(spoken))                 # fixes file respellings still apply
         self.assertIn(textprep.SCENE_PAUSE_MS, plan)
         self.assertNotIsInstance(plan[-1], int)
 

@@ -282,7 +282,7 @@ def chapter_scripts(args, cleaned, numbers, narrator_voice):
     for number in numbers:
         paragraphs = cleaned[number].paragraphs
         t0 = time.monotonic()
-        lines, fallbacks, made = script.load_or_make_script(client, models, script_dir, number, paragraphs, known)
+        lines, unknown, made = script.load_or_make_script(client, models, script_dir, number, paragraphs, known)
         scripts[number] = lines
         added = script.cast_speakers(cast, lines, narrator_voice)
         script.write_cast(cast_file, cast)
@@ -290,7 +290,7 @@ def chapter_scripts(args, cleaned, numbers, narrator_voice):
             spoken = [line for line in lines if not line.get("scene_break")]
             dialogue = sum(line["speaker"] != script.NARRATOR for line in spoken)
             print(f"  [{number}] scripted: {len(spoken)} lines, {dialogue} dialogue, "
-                  f"{fallbacks} paragraph(s) left as narration, {time.monotonic() - t0:.0f}s"
+                  f"{unknown} quote(s) with no speaker found (narrated), {time.monotonic() - t0:.0f}s"
                   + (f"; new voices: {', '.join(added)}" if added else ""), flush=True)
     return scripts, cast
 
