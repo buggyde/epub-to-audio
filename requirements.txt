@@ -4,3 +4,4 @@ lxml>=5.0
 num2words>=0.5.13
 openai>=1.40
 wordfreq>=3.0
+static-ffmpeg>=2.5   # bundled ffmpeg/ffprobe, used when ffmpeg isn't installed system-wide

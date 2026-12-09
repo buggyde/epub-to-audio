@@ -575,7 +575,7 @@ def speech_text(chapter, fixes, announce_section=False):
     opening = [part for title in titles for part in (title, SCENE_BREAK)]
     text = "\n\n".join([*opening, *(calm_shouting(p) for p in chapter.paragraphs)])
     text = re.sub(r"\s*--+\s*", "—", text)          # typewriter dashes: 'But--' -> 'But—', a pause
-    text = BROKEN_CHAR.sub("", fixes.say(text))     # broken letters not fixed in the fixes file: drop the '?'
+    text = drop_broken_chars(fixes.say(text))       # broken letters not fixed in the fixes file: drop the '?'
     text = re.sub(r"[A-Za-z]+", lambda m: shorten_stretched(m[0]), text)
     return spell_out_numbers(text)
 
@@ -636,9 +636,16 @@ def chunk_text(text, limit=MAX_CHARS):
 
 # ---------- Broken characters ----------
 
-# A '?' where an accented letter was lost in conversion: 'F?anor', 'Aul? and Yavanna', 'Manw?,'.
-# (A real question mark is followed by a space and a capital, a quote, or the end of the line.)
-BROKEN_CHAR = re.compile(r"(?<=[A-Za-z])\?(?=[A-Za-z]|[,;:’'”)]|\s+[a-z])")
+# A '?' where an accented letter was lost in conversion: 'F?anor' (between letters), or at the end
+# of a capitalised name carrying on the sentence: 'Aul? and Yavanna', 'Manw?,'. A real question mark
+# ends a sentence or a quotation ('faster?”', 'Who? He'), so those are left alone.
+# Each match ends with the broken '?': either just the '?' (between letters) or 'Name?' (end of a name).
+BROKEN_CHAR = re.compile(r"(?<=[A-Za-z])\?(?=[A-Za-z])|\b[A-Z][A-Za-z\-]*[a-z]\?(?=[,;:]|\s+[a-z])")
+
+
+def drop_broken_chars(text):
+    """Remove broken-character '?'s ('F?anor' -> 'Fanor', 'Aul? and' -> 'Aul and'); real questions stay."""
+    return BROKEN_CHAR.sub(lambda m: m[0][:-1], text)
 GUESS_LETTERS = "aeiouáéíóúâêîôûäëïöü"
 GUESS_LANGUAGES = ("en", "fr", "de", "es")
 MIN_GUESS_ZIPF = 1.0

@@ -223,9 +223,16 @@ def format_duration(seconds):
 
 
 def require_ffmpeg():
+    """Use the system ffmpeg if installed, else the one bundled by the static-ffmpeg package."""
+    if not (shutil.which("ffmpeg") and shutil.which("ffprobe")):
+        try:
+            import static_ffmpeg
+            static_ffmpeg.add_paths()   # downloads the binaries on first use, then adds them to PATH
+        except ImportError:
+            pass
     for tool in ("ffmpeg", "ffprobe"):
         if not shutil.which(tool):
-            sys.exit(f"{tool} not found - install it with: sudo apt install ffmpeg")
+            sys.exit(f"{tool} not found - run: pip install static-ffmpeg  (or: sudo apt install ffmpeg)")
 
 
 def opening_passage(text, chars):
