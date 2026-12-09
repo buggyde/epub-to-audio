@@ -5,7 +5,7 @@ Newest status first, then history. Times are UTC on 2026-12-09.
 ## Current status and next steps
 
 **Code**: `check`, `sample` and `convert` all work and are tested on 8 books (see
-`docs/TESTING.md`). Everything is on `staging`; nothing merged to `main` yet.
+`docs/TESTING.md`). Everything is on `staging`; `main` was fast-forwarded to `staging` at 23:20 on the owner's request (commit 1043a8d).
 
 **Demo done (21:30) with Kokoro** on the owner's laptop, in
 `~/Projects/Personal/epub-to-audio/samples/` (gitignored): `Desolate Era - demo.m4b` (Book 1
