@@ -2,7 +2,7 @@
 """Turn an EPUB into M4B audiobooks with a local Ollama speech model.
 
   check    reads the EPUB and writes, next to it:
-             <book>.fixes.txt    pronunciations and skip rules you can edit
+             <book>.fixes.txt    rule profile, pronunciations and skip rules you can edit
              <book>.check.txt    report of problems found and text removed
              <book>.cleaned.txt  exactly what will be read aloud
   convert  speaks the book and writes the audiobook in parts (default 100 chapters
@@ -21,6 +21,8 @@ from pathlib import Path
 from ebooklib import epub
 
 import audio
+import pinyin
+import profiles
 import textprep
 
 WORDS_PER_MINUTE = 155
@@ -44,16 +46,39 @@ def fixes_path_for(args):
     return args.fixes or args.epub.with_name(args.epub.stem + ".fixes.txt")
 
 
-def load_or_create_fixes(path, title, chapters):
-    """Load the fixes file, first writing one with pronunciation suggestions if it is missing."""
+def load_or_create_fixes(path, title, chapters, forced_profile=None):
+    """Load the fixes file, first writing one (detected profile, name suggestions) if it is missing."""
     if not path.exists():
-        suggestions = textprep.suggest_pronunciations([textprep.clean_chapter(c) for c in chapters])
-        textprep.write_fixes_file(path, title, suggestions)
-        print(f"Wrote {len(suggestions)} pronunciation suggestions to {path.name} - review them before converting.")
+        name, reason = (forced_profile, "set with --profile") if forced_profile else profiles.detect_profile(chapters)
+        profile = profiles.PROFILES[name]
+        suggestions = (pinyin.suggest_pronunciations([textprep.clean_chapter(c, profile) for c in chapters])
+                       if profile.pinyin_names else [])
+        textprep.write_fixes_file(path, title, name, reason, list(profiles.PROFILES), suggestions)
+        print(f"Wrote {path.name}: profile '{name}' ({reason}), {len(suggestions)} name respellings.")
     try:
         return textprep.load_fixes(path)
     except ValueError as err:
         sys.exit(f"Problem in fixes file: {err}")
+
+
+def resolve_profile(args, fixes, chapters):
+    """The rule profile: --profile, else the fixes file's @profile line, else detected."""
+    name = args.profile or fixes.profile or profiles.detect_profile(chapters)[0]
+    if name not in profiles.PROFILES:
+        sys.exit(f"Unknown profile '{name}' - use one of: {', '.join(profiles.PROFILES)}")
+    return profiles.PROFILES[name]
+
+
+def prepare(args):
+    """Load the book, fixes and profile, and apply the fixes file's chapter skips.
+
+    Returns (book, title, author, chapters, skipped, fixes, profile).
+    """
+    book, title, author, chapters, skipped = load_book(args.epub)
+    fixes = load_or_create_fixes(fixes_path_for(args), title, chapters, args.profile)
+    profile = resolve_profile(args, fixes, chapters)
+    chapters, user_skipped = textprep.skip_chapters(chapters, fixes)
+    return book, title, author, chapters, skipped + user_skipped, fixes, profile
 
 
 def parse_range(value, count):
@@ -86,12 +111,14 @@ def write_cleaned_text(path, cleaned, texts):
             out.write(f"\n\n==== [{number}] {textprep.full_title(chapter)} ====\n\n{text}")
 
 
-def report_lines(title, author, chapters, cleaned, texts, skipped, fixes, fixes_path):
+def report_lines(title, author, chapters, cleaned, texts, skipped, fixes, fixes_path, profile):
     """Build the check report as a list of lines."""
     words = sum(len(p.split()) for c in cleaned for p in c.paragraphs)
-    requests = sum(len(textprep.chunk_text(t)) for t in texts)
+    requests = sum(isinstance(item, str) for t in texts for item in textprep.plan_speech(t))
     lines = [f"Check report: {title}",
              f"Author: {author or 'not set in the EPUB - pass --author when converting'}",
+             f"Rules: '{profile.name}' profile - {profile.description}",
+             "       (change with the @profile line in the fixes file)",
              "",
              f"Chapters to read: {len(cleaned)}",
              f"Skipped: {', '.join(f'{name} ({why})' for name, why in skipped) or 'nothing'}",
@@ -125,17 +152,15 @@ def report_lines(title, author, chapters, cleaned, texts, skipped, fixes, fixes_
 
 
 def cmd_check(args):
-    book, title, author, chapters, skipped = load_book(args.epub)
-    fixes_path = fixes_path_for(args)
-    fixes = load_or_create_fixes(fixes_path, title, chapters)
-    chapters, user_skipped = textprep.skip_chapters(chapters, fixes)
-    cleaned = [textprep.clean_chapter(c, fixes.drops) for c in chapters]
+    _, title, author, chapters, skipped, fixes, profile = prepare(args)
+    cleaned = [textprep.clean_chapter(c, profile, fixes.drops) for c in chapters]
     texts = speech_texts(cleaned, fixes)
 
+    fixes_path = fixes_path_for(args)
     cleaned_path = args.epub.with_name(args.epub.stem + ".cleaned.txt")
     report_path = args.epub.with_name(args.epub.stem + ".check.txt")
     write_cleaned_text(cleaned_path, cleaned, texts)
-    lines = report_lines(title, author, chapters, cleaned, texts, skipped + user_skipped, fixes, fixes_path)
+    lines = report_lines(title, author, chapters, cleaned, texts, skipped, fixes, fixes_path, profile)
     report_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
     print("\n".join(lines[:20]))
     print(f"\nFull report: {report_path}\nCleaned text: {cleaned_path}\nFixes: {fixes_path}")
@@ -207,14 +232,13 @@ def opening_passage(text, chars):
 
 def cmd_sample(args):
     require_ffmpeg()
-    _, title, _, chapters, _ = load_book(args.epub)
-    fixes = load_or_create_fixes(fixes_path_for(args), title, chapters)
-    chapters, _ = textprep.skip_chapters(chapters, fixes)
+    _, _, _, chapters, _, fixes, profile = prepare(args)
     if not 1 <= args.chapter <= len(chapters):
         sys.exit(f"--chapter must be within 1-{len(chapters)}")
     chapter = chapters[args.chapter - 1]
     announce = textprep.section_starts(chapters)[args.chapter - 1]
-    text = opening_passage(textprep.speech_text(textprep.clean_chapter(chapter, fixes.drops), fixes, announce), args.chars)
+    cleaned = textprep.clean_chapter(chapter, profile, fixes.drops)
+    text = opening_passage(textprep.speech_text(cleaned, fixes, announce), args.chars)
 
     out_dir = args.out_dir or args.epub.parent
     work_dir = out_dir / f"{args.epub.stem}.work"
@@ -236,10 +260,8 @@ def cmd_convert(args):
     if args.per_file < 1:
         sys.exit("--per-file must be at least 1")
 
-    book, title, author, chapters, _ = load_book(args.epub)
+    book, title, author, chapters, _, fixes, profile = prepare(args)
     title, author = args.title or title, args.author or author or "Unknown"
-    fixes = load_or_create_fixes(fixes_path_for(args), title, chapters)
-    chapters, _ = textprep.skip_chapters(chapters, fixes)
     first, last = parse_range(args.chapters, len(chapters)) if args.chapters else (1, len(chapters))
 
     out_dir = args.out_dir or args.epub.parent
@@ -251,7 +273,7 @@ def cmd_convert(args):
         cover.write_bytes(image[1])
 
     starts = textprep.section_starts(chapters)
-    texts = {n: textprep.speech_text(textprep.clean_chapter(chapters[n - 1], fixes.drops), fixes, starts[n - 1])
+    texts = {n: textprep.speech_text(textprep.clean_chapter(chapters[n - 1], profile, fixes.drops), fixes, starts[n - 1])
              for n in range(first, last + 1)}
     part_count = -(-len(chapters) // args.per_file)
     client = audio.ollama_client(args.host)
@@ -305,6 +327,8 @@ def parse_args():
     def add_common(p):
         p.add_argument("epub", type=Path)
         p.add_argument("--fixes", type=Path, help="fixes file (default: <book>.fixes.txt next to the EPUB)")
+        p.add_argument("--profile", choices=list(profiles.PROFILES),
+                       help="rules to use (default: the fixes file's @profile line, else detected)")
 
     check = sub.add_parser("check", help="report problems and write the fixes and cleaned-text files")
     add_common(check)
@@ -335,7 +359,7 @@ def parse_args():
     sample.add_argument("--chars", type=int, default=1500, help="approximate passage length (default 1500)")
 
     args = parser.parse_args()
-    if getattr(args, "chunk_chars", 1) < 200:
+    if getattr(args, "chunk_chars", textprep.CHUNK_CHARS) < 200:
         sys.exit("--chunk-chars must be at least 200")
     if args.epub.suffix.lower() != ".epub" or not args.epub.is_file():
         sys.exit(f"Not an EPUB file: {args.epub}")

@@ -1,22 +1,22 @@
 """Read an EPUB and turn its chapters into clean text an English voice can read.
 
-Handles the usual problems in translated web-novel EPUBs: contents pages in the
-reading order, chapter titles repeated two or three times, scene-break lines,
-translator credits and notes, and Chinese (pinyin) names that an English voice
-mispronounces.
+General rules (contents pages, repeated titles, scene breaks, footnotes) apply to
+every book. Rules for translated web novels (translator notes, name glosses,
+Chinese characters) are switched on by the book's profile; see profiles.py.
 """
 import re
 import warnings
 from collections import Counter
 from dataclasses import dataclass, field
 from decimal import Decimal
-from functools import lru_cache
 from pathlib import Path
 
 import ebooklib
 from bs4 import BeautifulSoup, XMLParsedAsHTMLWarning
 from num2words import num2words
 from wordfreq import zipf_frequency
+
+from pinyin import ENGLISH_WORD_ZIPF, segment_pinyin
 
 warnings.filterwarnings("ignore", category=XMLParsedAsHTMLWarning)  # EPUB XHTML parses fine as HTML
 
@@ -38,10 +38,12 @@ class Chapter:
     section: str = ""                            # enclosing TOC entry, e.g. "Book 1: The Ring"
 
 
-# Pages that are reference material rather than story (matched anywhere in a non-chapter title)
+# Pages that aren't story (matched anywhere in a title that isn't 'Chapter N'): reference pages
+# in web novels, and the front and back matter of published books
 NOT_STORY = re.compile(r"(?i)\b(chronology|timeline|glossary|credits|copyright|table of contents"
                        r"|character list|list of characters|dramatis personae"
-                       r"|about the (author|translator)|acknowledge?ments?)\b")
+                       r"|about the (author|translator|publisher)|acknowledge?ments?|dedication"
+                       r"|(also|other books) by|praise for|newsletter|bibliography|sneak peek|excerpt from)\b")
 
 
 # ---------- Reading the EPUB ----------
@@ -188,21 +190,24 @@ def cover_image(book):
 
 # ---------- Cleaning ----------
 
-JUNK_RULES = [
-    ("translator credit", r"(?i)^(translated|translator|edited|editor|proofread|proofreader|tl|tlc|ed|pr)\b\s*(by\b|:)"),
-    ("translator note", r"(?i)^[(\[]?\s*(t/?l\s*/?\s*n(ote)?|t/?n|e/?n|translator'?s? notes?|editor'?s? notes?)\s*[:)\]]"),
+GENERAL_JUNK = [
     ("link or advert", r"(?i)https?://|www\.|patreon|ko-?fi|discord\.gg|support (the )?translat"
                        r"|read (the )?(latest|next|more|advanced) chapters?"),
     ("no words (scene break)", r"^[^A-Za-z0-9]+$"),
+]
+TRANSLATOR_JUNK = [
+    ("translator credit", r"(?i)^(translated|translator|edited|editor|proofread|proofreader|tl|tlc|ed|pr)\b\s*(by\b|:)"),
+    ("translator note", r"(?i)^[(\[]?\s*(t/?l\s*/?\s*n(ote)?|t/?n|e/?n|translator'?s? notes?|editor'?s? notes?)\s*[:)\]]"),
 ]
 INLINE_NOTE = re.compile(
     r"\s*[(\[]\s*(t/?l\s*/?\s*n(ote)?|t/?n|tl|e/?n|ed|translator'?s? note|editor'?s? note)\s*[:：][^)\]]*[)\]]",
     re.IGNORECASE)
 
 
-def drop_reason(paragraph, extra_drops=()):
+def drop_reason(paragraph, profile, extra_drops=()):
     """Return why a paragraph should not be read aloud, or None to keep it."""
-    for label, pattern in JUNK_RULES:
+    rules = GENERAL_JUNK + (TRANSLATOR_JUNK if profile.translator_notes else [])
+    for label, pattern in rules:
         if re.search(pattern, paragraph):
             return label
     if any(p.search(paragraph) for p in extra_drops):
@@ -219,7 +224,7 @@ def title_key(text):
 
 BRACKETED = re.compile(r"(\s*)\[([^\[\]]{1,3000})\]")
 NOTE_HINT = re.compile(r"(?i)=|\bi\.?e\.|\bie\b|\bch\.\s*\d|\blit(\.|erally)|\bnote\b|\bt/?l\b|\bmeans?\b")
-FOOTNOTE = re.compile(r"^\d+[.)]\s")                       # [1. In the classical Chinese ...]
+FOOTNOTE = re.compile(r"^(\d+|[a-z]|\*+)$|^\d+[.)]\s")    # markers [1] [a] [*], notes [1. In the classical...]
 # 'Redleaf [Hongye]', 'Golden Crow [Sun]' - not 'The [Raindrop Sutra]' or 'Ning’s [Starseizing Hand]'
 AFTER_NAME = re.compile(r"\b(?!(?:The|A|An|His|Her|Its|My|Your|Our|Their|This|That|These|Those)\b)"
                         r"[A-Z][\w’'\-]*(?<![’']s)\s*$")
@@ -238,54 +243,61 @@ def is_plain_english(text):
     return bool(words) and all(zipf_frequency(w.lower(), "en") >= ENGLISH_WORD_ZIPF for w in words)
 
 
-def bracket_kind(inner, text_before):
-    """'note', 'gloss' or 'name' for the contents of [ ] given the text before it.
+def bracket_kind(inner, text_before, profile):
+    """'note', 'gloss' or 'text' for the contents of [ ] given the text before it.
 
-    A gloss translates the name just before it, so its contents are pinyin or plain
-    English: 'Redleaf [Hongye]', 'Dylla [Dai'ya]', 'Golden Crow [Sun]'. Anything else,
-    like "Ning's [Starseizing Hand]", is a technique or item name and stays in the story.
+    Numbered footnotes ([1. ...]) are notes in any book. Under a translated-novel
+    profile, explanations ([One mace = 3 grams]) are notes too, and a gloss
+    translating the name just before it ('Redleaf [Hongye]', 'Golden Crow [Sun]')
+    is removed. Anything else, like "Ning's [Starseizing Hand]", is story text:
+    the words stay, the brackets go.
     """
-    if FOOTNOTE.match(inner) or NOTE_HINT.search(inner):
-        return "note"                     # [1. Qi can mean strange] / [One mace = 3 grams]
-    if (len(inner.split()) <= 4 and AFTER_NAME.search(text_before)
+    if FOOTNOTE.match(inner) or (profile.translator_notes and NOTE_HINT.search(inner)):
+        return "note"
+    if (profile.glosses and len(inner.split()) <= 4 and AFTER_NAME.search(text_before)
             and (is_pinyin_phrase(inner) or is_plain_english(inner))):
         return "gloss"
-    return "name"
+    return "text"
 
 
-def strip_bracketed(paragraph):
-    """Remove bracketed notes and glosses, unwrap bracketed technique names. Return (text, removed)."""
+def strip_bracketed(paragraph, profile):
+    """Remove bracketed notes and glosses, unwrap other brackets. Return (text, removed)."""
     removed = []
 
     def replace(match):
         inner = match[2].strip()
-        if bracket_kind(inner, paragraph[:match.start()]) == "name":
+        if bracket_kind(inner, paragraph[:match.start()], profile) == "text":
             return f"{match[1]}{inner}"
         removed.append(match[0].strip())
         return ""
     return BRACKETED.sub(replace, paragraph), removed
 
 
-def strip_inline(paragraph):
-    """Remove inline translator notes, bracketed glosses and Chinese characters. Return (text, [(reason, text)])."""
-    removed = [("translator note", m[0].strip()) for m in INLINE_NOTE.finditer(paragraph)]
-    text, bracketed = strip_bracketed(INLINE_NOTE.sub("", paragraph))
+def strip_inline(paragraph, profile):
+    """Remove inline notes, glosses and (per profile) CJK characters. Return (text, [(reason, text)])."""
+    removed = []
+    if profile.translator_notes:
+        removed += [("translator note", m[0].strip()) for m in INLINE_NOTE.finditer(paragraph)]
+        paragraph = INLINE_NOTE.sub("", paragraph)
+    text, bracketed = strip_bracketed(paragraph, profile)
     removed += [("bracketed name or note", b) for b in bracketed]
-    removed += [("Chinese characters", m[0].strip()) for m in CJK.finditer(text)]
-    return " ".join(CJK.sub("", text).split()), removed
+    if profile.remove_cjk:
+        removed += [("Chinese characters", m[0].strip()) for m in CJK.finditer(text)]
+        text = CJK.sub("", text)
+    return " ".join(text.split()), removed
 
 
-def clean_chapter(chapter, extra_drops=()):
+def clean_chapter(chapter, profile, extra_drops=()):
     """Return a copy of the chapter without junk paragraphs, inline notes or repeated titles."""
     kept, removed = [], []
     keys = {title_key(chapter.title), title_key(full_title(chapter))} - {""}
     for paragraph in chapter.paragraphs:
         # Strip inline notes first, so a footnote with a link doesn't take the story sentence with it
-        text, inline = strip_inline(paragraph)
+        text, inline = strip_inline(paragraph, profile)
         removed += inline
         if not text:
             continue
-        reason = drop_reason(text, extra_drops)
+        reason = drop_reason(text, profile, extra_drops)
         if reason is None and len(kept) < 3 and title_key(text) in keys:
             reason = "repeated title"
         if reason:
@@ -311,9 +323,20 @@ def number_suffix(raw):
     return (raw or "").strip(".()").upper()
 
 
+ROMAN_TITLE = re.compile(r"^((?i:chapter|book|part|volume))\s+([IVXLCDM]+)\b")   # numerals must be capitals
+ROMAN_VALUES = {"I": 1, "V": 5, "X": 10, "L": 50, "C": 100, "D": 500, "M": 1000}
+
+
+def roman_to_int(numeral):
+    """'XIV' -> 14."""
+    values = [ROMAN_VALUES[c] for c in numeral]
+    return sum(-v if v < nxt else v for v, nxt in zip(values, values[1:] + [0]))
+
+
 def spoken_title(title):
     """'Chapter 2014A – Fire God Galaxy' -> 'Chapter two thousand and fourteen A. Fire God Galaxy.'"""
     title = re.sub(r"[\[\]]", "", title)  # 'Chapter 5 - [Soulshaker Art]'
+    title = ROMAN_TITLE.sub(lambda m: f"{m[1]} {roman_to_int(m[2])}", title)  # 'Chapter IV' -> 'Chapter 4'
     match = TITLE_NUMBER.match(title)
     if not match:
         return title.rstrip(".") + "."
@@ -406,141 +429,6 @@ def chunk_text(text, limit=MAX_CHARS):
     return chunks
 
 
-# ---------- Pinyin names ----------
-
-PINYIN = frozenset("""
-a ai an ang ao ba bai ban bang bao bei ben beng bi bian biao bie bin bing bo bu ca cai can cang cao
-ce cen ceng cha chai chan chang chao che chen cheng chi chong chou chu chua chuai chuan chuang chui
-chun chuo ci cong cou cu cuan cui cun cuo da dai dan dang dao de dei den deng di dian diao die ding
-diu dong dou du duan dui dun duo e ei en eng er fa fan fang fei fen feng fo fou fu ga gai gan gang
-gao ge gei gen geng gong gou gu gua guai guan guang gui gun guo ha hai han hang hao he hei hen heng
-hong hou hu hua huai huan huang hui hun huo ji jia jian jiang jiao jie jin jing jiong jiu ju juan
-jue jun ka kai kan kang kao ke kei ken keng kong kou ku kua kuai kuan kuang kui kun kuo la lai lan
-lang lao le lei leng li lia lian liang liao lie lin ling liu long lou lu luan lun luo ma mai man
-mang mao me mei men meng mi mian miao mie min ming miu mo mou mu na nai nan nang nao ne nei nen neng
-ni nian niang niao nie nin ning niu nong nou nu nuan nuo o ou pa pai pan pang pao pei pen peng pi
-pian piao pie pin ping po pou pu qi qia qian qiang qiao qie qin qing qiong qiu qu quan que qun ran
-rang rao re ren reng ri rong rou ru rua ruan rui run ruo sa sai san sang sao se sen seng sha shai
-shan shang shao she shei shen sheng shi shou shu shua shuai shuan shuang shui shun shuo si song sou
-su suan sui sun suo ta tai tan tang tao te teng ti tian tiao tie ting tong tou tu tuan tui tun tuo
-wa wai wan wang wei wen weng wo wu xi xia xian xiang xiao xie xin xing xiong xiu xu xuan xue xun ya
-yan yang yao ye yi yin ying yo yong you yu yuan yue yun za zai zan zang zao ze zei zen zeng zha zhai
-zhan zhang zhao zhe zhei zhen zheng zhi zhong zhou zhu zhua zhuai zhuan zhuang zhui zhun zhuo zi
-zong zou zu zuan zui zun zuo""".split())
-
-INITIALS = ("zh", "ch", "sh", "b", "p", "m", "f", "d", "t", "n", "l", "g", "k", "h",
-            "j", "q", "x", "r", "z", "c", "s")
-SAY_INITIAL = {"zh": "j", "q": "ch", "x": "sh", "z": "dz", "c": "ts"}
-SAY_FINAL = {
-    "a": "ah", "ai": "eye", "an": "ahn", "ang": "ahng", "ao": "ow", "e": "uh", "ei": "ay",
-    "en": "un", "eng": "ung", "er": "ar", "i": "ee", "ia": "yah", "ian": "yen", "iang": "yahng",
-    "iao": "yow", "ie": "yeh", "in": "in", "ing": "ing", "iong": "yoong", "iu": "yoe", "o": "aw",
-    "ong": "oong", "ou": "oh", "u": "oo", "ua": "wah", "uai": "why", "uan": "wahn", "uang": "wahng",
-    "ue": "weh", "ui": "way", "un": "wun", "uo": "waw",
-}
-SAY_AFTER_JQX = {"u": "yoo", "uan": "wen", "un": "yoon", "ue": "weh"}   # u is ü after j, q, x
-SAY_WHOLE = {
-    "ya": "yah", "yan": "yen", "yang": "yahng", "yao": "yow", "ye": "yeh", "yi": "ee", "yin": "yin",
-    "ying": "ying", "yo": "yaw", "yong": "yoong", "you": "yoe", "yu": "yoo", "yuan": "ywen",
-    "yue": "yweh", "yun": "yoon", "wa": "wah", "wai": "why", "wan": "wahn", "wang": "wahng",
-    "wei": "way", "wen": "wun", "weng": "wung", "wo": "waw", "wu": "woo",
-}
-TRICKY_INITIALS = {"zh", "q", "x", "z", "c"}
-TRICKY_FINALS = {"ao", "ui", "iu", "uo", "ian", "ue", "uai", "iao"}
-# Valid pinyin, but almost never in names: a word using one is a Western name (Monica, Cena, Heiden)
-RARE_IN_NAMES = {"ca", "ce", "cen", "ne", "nen", "me", "le", "se", "sen", "re", "te", "ke", "ze", "zei",
-                 "o", "fo", "fou", "lo", "yo", "den", "dei", "kei", "gei", "nou", "pou", "rua", "shei",
-                 "zhei", "pie", "lia", "miu", "diu"}
-TRICKY_WHOLE = {"yue", "yuan", "yi", "yao", "wei"}
-BUZZ_INITIALS = {"zh", "ch", "sh", "r", "z", "c", "s"}   # their "i" is not "ee"
-ENGLISH_WORD_ZIPF = 4.0   # wordfreq score at or above which a word is common English, not a name
-
-
-def split_syllable(syllable):
-    """'zhuang' -> ('zh', 'uang'); 'ai' -> ('', 'ai')."""
-    for initial in INITIALS:
-        if syllable.startswith(initial) and len(syllable) > len(initial):
-            return initial, syllable[len(initial):]
-    return "", syllable
-
-
-@lru_cache(maxsize=None)
-def segment_pinyin(word):
-    """Split a lowercase word into the fewest pinyin syllables, or None if it isn't pinyin.
-
-    Only the first syllable may start with a vowel (pinyin marks later ones with an
-    apostrophe), which keeps English words like 'Acacia' out.
-    """
-    best = [None] * (len(word) + 1)
-    best[0] = []
-    for end in range(1, len(word) + 1):
-        for start in range(max(0, end - 6), end):
-            if start > 0 and word[start] in "aeo":
-                continue
-            if best[start] is not None and word[start:end] in PINYIN:
-                option = best[start] + [word[start:end]]
-                if best[end] is None or len(option) < len(best[end]):
-                    best[end] = option
-    return tuple(best[-1]) if best[-1] else None
-
-
-def say_syllable(syllable):
-    """Respell one pinyin syllable for an English voice: 'xuan' -> 'shwen'."""
-    if syllable in SAY_WHOLE:
-        return SAY_WHOLE[syllable]
-    initial, final = split_syllable(syllable)
-    if final == "i" and initial in BUZZ_INITIALS:
-        sound = "ur" if initial in ("zh", "ch", "sh", "r") else "uh"
-    elif initial in ("j", "q", "x") and final in SAY_AFTER_JQX:
-        sound = SAY_AFTER_JQX[final]
-    elif initial and final == "ai":
-        sound = "igh"
-    elif initial and final == "ou":
-        sound = "oe"
-    else:
-        sound = SAY_FINAL[final]
-    return SAY_INITIAL.get(initial, initial) + sound
-
-
-def is_tricky(syllables):
-    """True if an English voice is likely to misread these syllables as written."""
-    for syllable in syllables:
-        initial, final = split_syllable(syllable)
-        if (syllable in TRICKY_WHOLE or initial in TRICKY_INITIALS or final in TRICKY_FINALS
-                or (final == "i" and initial in BUZZ_INITIALS)):
-            return True
-    return False
-
-
-def say_word(syllables):
-    return "-".join(say_syllable(s) for s in syllables).capitalize()
-
-
-def suggest_pronunciations(chapters, min_count=2):
-    """Return [(name, respelling, count)] for capitalised pinyin words an English voice would misread.
-
-    A word counts as a name only if it never appears in lowercase and isn't a
-    common English word, which keeps 'Can', 'She' or 'Chinese' out.
-    """
-    capitalised, lowercase = Counter(), set()
-    for chapter in chapters:
-        for paragraph in chapter.paragraphs:
-            for word in re.findall(r"[A-Za-z]+", paragraph):
-                if word[0].isupper() and word[1:].islower():
-                    capitalised[word] += 1
-                elif word.islower():
-                    lowercase.add(word)
-    suggestions = []
-    for word, count in capitalised.items():
-        if (count < min_count or len(word) < 2 or word.lower() in lowercase
-                or zipf_frequency(word.lower(), "en") >= ENGLISH_WORD_ZIPF):
-            continue
-        syllables = segment_pinyin(word.lower())
-        if syllables and is_tricky(syllables) and not RARE_IN_NAMES.intersection(syllables):
-            suggestions.append((word, say_word(syllables), count))
-    return sorted(suggestions, key=lambda s: -s[2])
-
-
 # ---------- Fixes file ----------
 
 @dataclass
@@ -548,6 +436,7 @@ class Fixes:
     say_as: dict = field(default_factory=dict)
     drops: list = field(default_factory=list)          # paragraph patterns ("! ...")
     skip_chapters: list = field(default_factory=list)  # chapter title patterns ("!! ...")
+    profile: str = ""                                  # rule profile ("@profile chinese")
 
     def __post_init__(self):
         names = sorted(self.say_as, key=len, reverse=True)
@@ -561,13 +450,16 @@ class Fixes:
 
 
 def load_fixes(path):
-    """Parse a fixes file ('Name = Say-as', '! pattern' and '!! pattern' lines)."""
-    say_as, drops, skip_chapters = {}, [], []
+    """Parse a fixes file ('@profile name', 'Name = Say-as', '! pattern' and '!! pattern' lines)."""
+    say_as, drops, skip_chapters, profile = {}, [], [], ""
     for number, raw in enumerate(Path(path).read_text(encoding="utf-8").splitlines(), 1):
         line = raw.strip()
         if not line or line.startswith("#"):
             continue
-        if line.startswith("!"):
+        if line.startswith("@profile"):
+            words = line.split("#")[0].split()   # '@profile chinese  # detected: ...'
+            profile = words[1] if len(words) > 1 else ""
+        elif line.startswith("!"):
             target, pattern = (skip_chapters, line[2:]) if line.startswith("!!") else (drops, line[1:])
             try:
                 target.append(re.compile(pattern.strip()))
@@ -580,8 +472,8 @@ def load_fixes(path):
                 raise ValueError(f"{path} line {number}: nothing before '='")
             say_as[name] = said
         else:
-            raise ValueError(f"{path} line {number}: expected 'Name = Say-as', '! pattern' or '!! pattern'")
-    return Fixes(say_as, drops, skip_chapters)
+            raise ValueError(f"{path} line {number}: expected '@profile', 'Name = Say-as', '! pattern' or '!! pattern'")
+    return Fixes(say_as, drops, skip_chapters, profile)
 
 
 def skip_chapters(chapters, fixes):
@@ -595,21 +487,24 @@ def skip_chapters(chapters, fixes):
     return kept, skipped
 
 
-def write_fixes_file(path, book_title, suggestions):
-    """Write a starter fixes file with pronunciation suggestions for the user to review."""
+def write_fixes_file(path, book_title, profile_name, reason, profile_names, suggestions):
+    """Write a starter fixes file: the chosen profile plus pronunciation suggestions to review."""
     width = max((len(name) for name, _, _ in suggestions), default=4)
     lines = [
-        f'# Fixes for "{book_title}". Edit, add or delete lines, then run convert.',
+        f'# Fixes for "{book_title}". Edit, add or delete lines, then run check again.',
         "#",
+        f"#   @profile name    which rules to use: {', '.join(profile_names)}",
         "#   Name = Say-as    the voice says Say-as wherever Name appears (whole word, case-sensitive)",
         "#   Name =           leaves Name out",
         "#   ! pattern        skips any paragraph matching this regular expression",
         "#   !! pattern       skips whole chapters whose title matches (e.g. !! Side Story)",
-        "#",
-        "# The suggestions below respell Chinese names so an English voice gets close.",
-        "# Listen to a test chapter and adjust. The number after # is how often a name appears.",
+        "",
+        f"@profile {profile_name}  # detected: {reason}",
         "",
     ]
+    if suggestions:
+        lines += ["# Respellings of Chinese names so an English voice gets close. Listen to a test",
+                  "# chapter and adjust. The number after # is how often a name appears.", ""]
     lines += [f"{name.ljust(width)} = {said}  # {count}" for name, said, count in suggestions]
     Path(path).write_text("\n".join(lines) + "\n", encoding="utf-8")
 

@@ -1,7 +1,8 @@
 # EPUB to audiobook (Ollama speech)
 
-Turns translated web-novel EPUBs into `.m4b` audiobooks with chapter marks and cover art,
-using a local Ollama speech model (default `phonon`).
+Turns EPUBs into `.m4b` audiobooks with chapter marks and cover art, using a local Ollama
+speech model (default `phonon`). Works for any book; translated Asian web novels get extra
+clean-up rules.
 
 ## Setup (once)
 
@@ -28,36 +29,62 @@ python3 epub2audiobook.py convert "Martial World.epub" --chapters 1-3 --voice Ha
 python3 epub2audiobook.py convert "Martial World.epub" --author "Er Gen"
 ```
 
-## What `check` fixes automatically
+## Rule profiles
 
-Each rule below came from a real EPUB that needed it.
+Every book gets the **general** rules. Rules that only make sense for translated web novels
+would damage an ordinary novel (removing a bracketed aside after a name, for example), so they
+only run under their profile:
+
+| Profile | Rules | Picked when |
+|---|---|---|
+| `general` | General rules below | no signs of a translated novel |
+| `translated` | general + translated-novel rules | translator notes, Chinese/Japanese/Korean characters or name glosses found |
+| `chinese` | translated + Chinese name respelling | 5+ Chinese (pinyin) names used often |
+
+`check` detects the profile and writes it to the fixes file as `@profile chinese`, with the
+evidence. Change that line (or pass `--profile`) if it guessed wrong.
+
+### General rules (every book)
 
 | Problem | Seen in | Rule |
 |---|---|---|
-| Title page, contents page in reading order | Martial World | skipped |
-| Chapter title repeated 2-3 times at the top | Martial World, Coiling Dragon | repeats removed, title spoken once |
-| Scene breaks (`…`, `…..`, `***`) | Martial World, Coiling Dragon | removed |
-| Translator credits, `TL/N:` notes, `[One mace = 3 grams]` | Martial World | removed |
+| Title page, contents page in the reading order | Martial World | skipped |
+| Front/back matter: copyright, dedication, about the author, also by, acknowledgements | published books | skipped |
+| Reference pages: chronology, glossary, credits | Coiling Dragon | skipped |
+| Chapter title repeated 2-3 times at the top | Martial World, Coiling Dragon | title spoken once |
+| Scene breaks (`…`, `…..`, `***`) | all three | 1.5 s pause |
+| Footnote markers `[1]` and footnotes `[1. …]`, some with web links | Desolate Era | removed, sentence kept |
+| Other brackets: `Ning's [Starseizing Hand]` | Desolate Era | words kept, brackets dropped |
+| Links and adverts (Patreon, "read the latest chapters at…") | - | removed |
 | Word-for-word repeated chapter | Martial World (ch 752) | skipped |
-| Split chapters `314.2`, `924(A)`, `2014A` | Martial World | spoken as "part two" / "A" |
-| Book sections with numbering restarting per Book | Coiling Dragon | chapters titled "Book 10, Chapter 1"; "Book ten" announced |
-| Pinyin glosses after names: `Dylla [Dai'ya] Leon` | Coiling Dragon | gloss removed |
-| Chinese characters in the text | Coiling Dragon | removed |
-| Chronology, glossary, credits pages | Coiling Dragon | skipped |
-| "Book 1, Chapter 6 - …" titles with a flat contents list | Desolate Era | Book split out, "Book one" announced once |
-| English glosses: `Golden Crow [Sun]`, `Redleaf [Hongye]` | Desolate Era | gloss removed |
-| Technique names in brackets: `Ning's [Starseizing Hand]` | Desolate Era | kept, brackets dropped |
-| Numbered footnotes `[1. …]`, some with web links | Desolate Era | footnote removed, sentence kept |
 | Blank chapter page | Desolate Era (after Book 25 ch 29) | flagged in the report |
-| Chinese names an English voice mangles | all | respelling suggested (Xiao becomes Shyow) |
+| Missing or repeated chapter numbers | Martial World (415) | flagged in the report |
+| Book sections, numbering restarting per Book | Coiling Dragon | "Book 10, Chapter 1"; "Book ten" announced once |
+| "Book 1, Chapter 6 - …" titles with a flat contents list | Desolate Era | same as above |
+| Split chapters `314.2`, `924(A)`, `2014A`; Roman numerals `Chapter IV` | Martial World | "part two", "A", "Chapter four" |
+| Numbers and stretched sound effects ("Whoooosh") | all | spelled out, shortened |
 
-Western-style names that look like pinyin (Monica, Cena) and common English words are left
-alone. Everything removed is listed in the check report, and missing or repeated chapter
-numbers are flagged there for you to look at.
+### Translated-novel rules (`translated` and `chinese`)
+
+| Problem | Seen in | Rule |
+|---|---|---|
+| Translator credits, `TL/N:` notes, `[One mace = 3 grams]` | Martial World | removed |
+| Pinyin glosses after names: `Dylla [Dai'ya] Leon` | Coiling Dragon | removed |
+| English glosses: `Golden Crow [Sun]`, `Redleaf [Hongye]` | Desolate Era | removed |
+| Chinese characters in the text | Coiling Dragon, Desolate Era | removed |
+
+### Chinese-name rule (`chinese`)
+
+Chinese names an English voice mangles get respellings in the fixes file (Xiao becomes Shyow,
+Xingxuan becomes Shing-shwen). Western-style names that happen to look like pinyin (Monica,
+Cena) and common English words are left alone.
+
+Everything removed is listed in the check report.
 
 ## The fixes file
 
 ```
+@profile chinese       # which rules to use: general, translated, chinese
 Xiao = Shyow           # say Xiao as Shyow (whole word, case-sensitive)
 Dao = Dow              # add your own
 Podao =                # leave a word out
@@ -65,8 +92,8 @@ Podao =                # leave a word out
 !! Side Story          # skip whole chapters whose title matches
 ```
 
-Delete the file and run `check` again to regenerate suggestions. Changing it after a partial
-convert only re-speaks chapters whose text changed.
+Delete the file and run `check` again to re-detect the profile and regenerate suggestions.
+Changing it after a partial convert only re-speaks chapters whose text changed.
 
 ## How the audio is made to sound natural
 
@@ -75,7 +102,6 @@ convert only re-speaks chapters whose text changed.
   delivery stays steady (change with `--chunk-chars`)
 - **Clean joins**: silence the model leaves at the start and end of each chunk is trimmed
 - **Even volume**: each chapter is normalised to -18 LUFS, a comfortable audiobook level
-- **Sound effects**: stretched words are shortened ("Whoooosh" becomes "Whoosh")
 
 `sample` prints how many seconds of audio each voice made and how long it took, which tells
 you how long a whole book will take on your machine.
@@ -85,5 +111,11 @@ you how long a whole book will take on your machine.
 `convert`: `--voice Freya|Harper|Sterling|Toby`, `--per-file N`, `--chapters 1-50`, `--title`,
 `--author`, `--keep-work`.
 `sample`: `--voices Freya,Toby`, `--chapter N`, `--chars 1500`.
-Both: `--model`, `--host` (defaults to `$OLLAMA_HOST`), `--bitrate 64k`, `--chunk-chars 1200`,
-`--out-dir`.
+All commands: `--profile general|translated|chinese`, `--fixes FILE`.
+`convert` and `sample`: `--model`, `--host` (defaults to `$OLLAMA_HOST`), `--bitrate 64k`,
+`--chunk-chars 1200`, `--out-dir`.
+
+## Adding rules for a new kind of book
+
+Profiles live in `profiles.py`. A new kind of book (Korean or Japanese web novels, say) gets
+its own profile there, with rules added in `textprep.py` and switched on by that profile.
