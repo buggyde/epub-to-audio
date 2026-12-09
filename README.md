@@ -1,17 +1,20 @@
 # EPUB to audiobook (Ollama speech)
 
-Turns EPUBs into `.m4b` audiobooks with chapter marks and cover art, using a local Ollama
-speech model (default `phonon`). Works for any book; translated Asian web novels get extra
+Turns EPUBs into `.m4b` audiobooks with chapter marks and cover art, using a local speech
+model: Kokoro by default (runs on the CPU, about 2.4x real-time on BugBoxU26), or an Ollama
+speech model such as `phonon` (`--engine ollama`; needs an NVIDIA GPU on Linux). Works for any book; translated Asian web novels get extra
 clean-up rules.
 
 ## Setup (once)
 
 ```bash
-sudo apt install ffmpeg
 python3 -m venv ~/audiobook && source ~/audiobook/bin/activate
 pip install -r requirements.txt
-ollama pull phonon        # skip if already installed
 ```
+
+Kokoro's model files are found through `KOKORO_MODEL` and `KOKORO_VOICES` (on BugBoxU26 they are
+set machine-wide; see `~/.local/share/kokoro/README.md`), or pass `--kokoro-model` and
+`--kokoro-voices`. ffmpeg comes from the `static-ffmpeg` package if it isn't installed.
 
 ## Use
 
@@ -19,11 +22,11 @@ ollama pull phonon        # skip if already installed
 # 1. Check: writes a report, the cleaned text, and an editable fixes file next to the EPUB
 python3 epub2audiobook.py check "Martial World.epub"
 
-# 2. Pick a voice: the same passage in Freya, Harper, Sterling and Toby, next to the EPUB
+# 2. Pick a voice: the same passage in bm_george, bm_lewis, bf_emma and bf_isabella
 python3 epub2audiobook.py sample "Martial World.epub"
 
 # 3. Listen to a short test and adjust names in "Martial World.fixes.txt"
-python3 epub2audiobook.py convert "Martial World.epub" --chapters 1-3 --voice Harper --author "Er Gen"
+python3 epub2audiobook.py convert "Martial World.epub" --chapters 1-3 --voice bf_emma --author "Er Gen"
 
 # 4. Convert the whole book (100 chapters per file; re-run to resume)
 python3 epub2audiobook.py convert "Martial World.epub" --author "Er Gen"
@@ -121,11 +124,12 @@ you how long a whole book will take on your machine.
 
 ## Options
 
-`convert`: `--voice Freya|Harper|Sterling|Toby`, `--per-file N`, `--chapters 1-50`, `--title`,
+`convert`: `--voice` (Kokoro: `bm_george` default, `bm_lewis`, `bf_emma`, `bf_isabella`, `af_heart`…), `--per-file N`, `--chapters 1-50`, `--title`,
 `--author`, `--keep-work`.
 `sample`: `--voices Freya,Toby`, `--chapter N`, `--chars 1500`.
 All commands: `--profile general|translated|chinese`, `--fixes FILE`.
-`convert` and `sample`: `--model`, `--host` (defaults to `$OLLAMA_HOST`), `--bitrate 64k`,
+`convert` and `sample`: `--engine kokoro|ollama`, `--speed` (Kokoro), `--kokoro-model`,
+`--kokoro-voices`, `--model` and `--host` (Ollama), `--bitrate 64k`,
 `--chunk-chars 1200`, `--out-dir`.
 
 ## Adding rules for a new kind of book

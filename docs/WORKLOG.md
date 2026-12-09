@@ -7,7 +7,23 @@ Newest status first, then history. Times are UTC on 2026-12-09.
 **Code**: `check`, `sample` and `convert` all work and are tested on 8 books (see
 `docs/TESTING.md`). Everything is on `staging`; nothing merged to `main` yet.
 
-**Demo (voice samples) is not done yet.** Blockers and what was done on the owner's laptop
+**Demo done (21:30) with Kokoro** on the owner's laptop, in
+`~/Projects/Personal/epub-to-audio/samples/` (gitignored): `Desolate Era - demo.m4b` (Book 1
+Chapter 1, 17 min 8 s of audio made in 7 min 14 s, about 2.4x real-time on CPU) and 1.5-minute
+voice samples for `bm_george`, `bm_lewis`, `bf_emma`, `bf_isabella`. Built from `demo.json`
+(chapter text) with `samples/make_demo_epub.py` because the full EPUBs aren't on the laptop.
+Whole-book estimate at this speed: Desolate Era (~322 h audio) about 5.5 days of compute.
+
+**Machine setup (BugBoxU26)**: Kokoro is shared by all projects: model and voices in
+`~/.local/share/kokoro/`, `KOKORO_MODEL`/`KOKORO_VOICES` set in `~/.profile`, `~/.bashrc` and
+`~/.config/environment.d/kokoro.conf`, a `kokoro-say` command in `~/.local/bin` (own venv in
+`~/.local/share/kokoro/venv`), guide in `~/.local/share/kokoro/README.md`, and a note in
+`~/.claude/CLAUDE.md`. `~/Projects/Side/sendsalot-audio` uses it through symlinks. The converter's
+default engine is Kokoro and it reads those env vars.
+
+Waiting on the owner: favourite voice, and names/sounds that came out wrong.
+
+**Ollama phonon (abandoned on this laptop)**: what was tried
 (`BugBoxU26`, user `buggyde`, Intel Iris Xe graphics, no NVIDIA GPU, no admin access for the agent):
 
 - The system Ollama (`/usr/local/bin/ollama`, 0.32.13) is too old for the `phonon` speech model
@@ -16,24 +32,20 @@ Newest status first, then history. Times are UTC on 2026-12-09.
   (`OLLAMA_HOST=127.0.0.1:11435 ~/opt/ollama-latest/bin/ollama serve`, log
   `/tmp/ollama-latest-serve.log`). The original Ollama on 11434 is untouched.
 - `ollama pull phonon` on 11435 then failed: *this model requires MLX support, but the MLX runtime
-  is not available*. The MLX add-on (`ollama-linux-amd64-mlx.tar.zst`) was being downloaded and
-  extracted over `~/opt/ollama-latest` (log `/tmp/ollama-mlx.log`, prints `MLX_DONE`) when the
-  connection to the laptop dropped. **Unverified** whether phonon's MLX runtime runs on this
-  CPU-only Intel laptop.
+  is not available*. The MLX add-on was installed over `~/opt/ollama-latest`, but Ollama's Linux
+  MLX build is CUDA-only (`mlx_cuda_v13`) and fails to load without an NVIDIA GPU. **phonon cannot
+  run on this laptop.** `~/opt/ollama-latest` (about 3.7 GB) can be deleted; the server on 11435
+  is not needed.
 - Repo cloned to `~/Projects/Personal/epub-to-audio` (branch `staging`) with `.venv`
   (Python 3.14, requirements + static-ffmpeg installed).
 - No EPUBs are on the laptop; they are on Google Drive (buggyde). Plan was to send short text
   excerpts of three books and build small EPUBs locally for `sample`.
 
 Next steps:
-1. On the laptop: check `/tmp/ollama-mlx.log` for `MLX_DONE`, restart the 11435 server, retry
-   `OLLAMA_HOST=127.0.0.1:11435 ~/opt/ollama-latest/bin/ollama pull phonon`.
-2. If MLX can't run on this machine: run phonon on a machine that can (the owner mentioned
-   "bugboxu24" having a speech model) and point `--host` at it, or add a different TTS backend
-   that speaks the same OpenAI `/v1/audio/speech` API (e.g. Kokoro via a local server).
-3. Get EPUBs onto the laptop (download from Drive), run `sample`, send the owner the four
-   voice files and the speed line ("Ns of audio in Ms") to estimate whole-book time.
-4. Tune: owner's voice choice, names that sound wrong (fixes file), pause lengths.
+1. Owner listens to the demo and samples; set the chosen voice as the default and fix names.
+2. Get full EPUBs onto the laptop (they're on Google Drive, account buggyde) and convert a
+   real book; consider running long conversions overnight (whole books take days on CPU).
+3. Tune pause lengths and Kokoro `--speed` from the owner's feedback.
 5. Ideas not built: per-series fixes file shared across volumes (Martial Peak has 30+
    volumes on Drive); splitting a long first section at plain-paragraph headings
    (Silmarillion's Foreword/Ainulindalë/Valaquenta); automated tests from the corpus.
@@ -105,3 +117,10 @@ accented spelling guessed into the fixes file. Chapter marks now use cleaned tit
 See current status above. Also fixed the broken-character rule mistaking real questions for lost
 letters (before a closing quote; unquoted thoughts like "Where is Paul? she asked herself.").
 Added `static-ffmpeg` fallback so no admin rights are needed for ffmpeg.
+
+### 21:00 Kokoro engine and the demo
+phonon can't run on the laptop (MLX needs NVIDIA). The owner had used Kokoro before (found in
+`~/Projects/Side/sendsalot-audio`), so added `--engine kokoro` (kokoro-onnx, in-process, CPU)
+as the default; made Kokoro shared machine-wide (see Machine setup); made the demo audiobook and
+voice samples. An attempt to run Kokoro-FastAPI in Docker was blocked by a safety check
+(it would have left a third-party container running) and wasn't needed.
