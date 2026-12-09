@@ -5,7 +5,9 @@
              <book>.fixes.txt    rule profile, pronunciations and skip rules you can edit
              <book>.check.txt    report of problems found and text removed
              <book>.cleaned.txt  exactly what will be read aloud
-  convert  speaks the book and writes the audiobook in parts (default 100 chapters
+  script   (optional) an LLM splits each chapter into narration and dialogue lines with
+           speakers, written to <book>.scripts/ and <book>.cast.txt (speaker = voice), both editable
+  convert  speaks the book (with --script: one voice per speaker) and writes the audiobook in parts (default 100 chapters
            each). Re-run the same command to resume; finished parts are kept.
 
 Requires ffmpeg + ffprobe on PATH and `pip install -r requirements.txt`.
@@ -23,6 +25,7 @@ from ebooklib import epub
 import audio
 import pinyin
 import profiles
+import script
 import textprep
 
 WORDS_PER_MINUTE = 155
@@ -197,7 +200,7 @@ ENGINE_VOICES = {   # default voice(s) per engine: (convert, sample)
 
 
 def make_synthesizer(args):
-    """Return (synthesize(voice, text, wav_path), engine id for cache keys) for the chosen engine."""
+    """Return (synthesize(voice, text, wav_path, speed factor), engine id for cache keys) for the engine."""
     if args.engine == "kokoro":
         try:
             engine = audio.kokoro_engine(args.kokoro_model, args.kokoro_voices)
@@ -206,36 +209,101 @@ def make_synthesizer(args):
                      "Install it with: pip install kokoro-onnx soundfile, and pass --kokoro-model and "
                      "--kokoro-voices (or set KOKORO_MODEL and KOKORO_VOICES).")
         engine_id = f"kokoro:{Path(args.kokoro_model).name}:{args.speed}"
-        return (lambda voice, text, wav: audio.synthesize_kokoro(engine, voice, text, wav, args.speed)), engine_id
-    client = audio.ollama_client(args.host)
-    return (lambda voice, text, wav: audio.synthesize(client, args.model, voice, text, wav)), f"ollama:{args.model}"
+        return (lambda voice, text, wav, factor=1.0:
+                audio.synthesize_kokoro(engine, voice, text, wav, args.speed * factor)), engine_id
+    client = audio.ollama_client(args.host)   # Ollama speech has no speed setting: factor is ignored
+    return (lambda voice, text, wav, factor=1.0:
+            audio.synthesize(client, args.model, voice, text, wav)), f"ollama:{args.model}"
 
 
 def speak(synthesize, engine_id, voice, text, out, work_dir, chunk_chars, bitrate):
-    """Speak `text` into the .m4a `out`: synthesize each chunk, then trim, pause and normalise."""
-    plan = []
-    for item in textprep.plan_speech(text, chunk_chars):
-        if isinstance(item, str):
-            wav = work_dir / f"chunk-{audio.text_digest(engine_id, voice, item)}.wav"
-            synthesize(voice, item, wav)
-            item = wav
-        plan.append(item)
-    audio.encode_chapter(plan, out, bitrate)
+    """Speak `text` in one voice into the .m4a `out`, in chunks with pauses between them."""
+    plan = [item if isinstance(item, int) else (voice, 1.0, item)
+            for item in textprep.plan_speech(text, chunk_chars)]
+    render_plan(synthesize, engine_id, plan, out, work_dir, bitrate)
+
+
+def render_plan(synthesize, engine_id, plan, out, work_dir, bitrate):
+    """Speak a plan of [(voice, speed factor, text) | ms of silence] into the .m4a `out`."""
+    pieces = []
     for item in plan:
+        if not isinstance(item, int):
+            voice, factor, text = item
+            wav = work_dir / f"chunk-{audio.text_digest(engine_id, voice, str(factor), text)}.wav"
+            synthesize(voice, text, wav, factor)
+            item = wav
+        pieces.append(item)
+    audio.encode_chapter(pieces, out, bitrate)
+    for item in pieces:
         if not isinstance(item, int):
             item.unlink(missing_ok=True)
 
 
-def speak_chapter(synthesize, engine_id, args, number, text, work_dir):
-    """Return the chapter's .m4a, generating it unless an up-to-date one exists."""
-    digest = audio.text_digest(PIPELINE_VERSION, engine_id, args.voice, args.bitrate, str(args.chunk_chars), text)
+def speak_chapter(synthesize, engine_id, args, number, plan, work_dir):
+    """Return the chapter's .m4a for `plan`, generating it unless an up-to-date one exists."""
+    digest = audio.text_digest(PIPELINE_VERSION, engine_id, args.bitrate, repr(plan))
     out = work_dir / f"ch{number:05d}-{digest}.m4a"
     if out.exists():
         return out
     for stale in work_dir.glob(f"ch{number:05d}-*.m4a"):
-        stale.unlink()  # text, voice, engine or settings changed since this was made
-    speak(synthesize, engine_id, args.voice, text, out, work_dir, args.chunk_chars, args.bitrate)
+        stale.unlink()  # text, voices, engine or settings changed since this was made
+    render_plan(synthesize, engine_id, plan, out, work_dir, args.bitrate)
     return out
+
+
+def one_voice_plan(args, text):
+    """The plan for reading `text` in the single --voice."""
+    return [item if isinstance(item, int) else (args.voice, 1.0, item)
+            for item in textprep.plan_speech(text, args.chunk_chars)]
+
+
+# ---------- Scripts (multi-voice) ----------
+
+def cast_path_for(args):
+    return args.epub.with_name(f"{args.epub.stem}.cast.txt")
+
+
+def llm_models(args):
+    return [args.llm_model] + [m for m in [args.llm_fallback] if m and m != args.llm_model]
+
+
+def chapter_scripts(args, cleaned, numbers, narrator_voice):
+    """Script each chapter in `numbers` (cached), cast new speakers, and save the cast file.
+
+    Returns ({number: lines}, cast).
+    """
+    client = script.llm_client(args.llm_url, args.llm_key_file)
+    models = llm_models(args)
+    script_dir = (args.out_dir or args.epub.parent) / f"{args.epub.stem}.scripts"
+    cast_file = cast_path_for(args)
+    cast = script.load_cast(cast_file)
+    known = {name for key, (name, _) in cast.items() if name != script.NARRATOR}
+    scripts = {}
+    for number in numbers:
+        paragraphs = cleaned[number].paragraphs
+        t0 = time.monotonic()
+        lines, fallbacks, made = script.load_or_make_script(client, models, script_dir, number, paragraphs, known)
+        scripts[number] = lines
+        added = script.cast_speakers(cast, lines, narrator_voice)
+        script.write_cast(cast_file, cast)
+        if made:
+            spoken = [line for line in lines if not line.get("scene_break")]
+            dialogue = sum(line["speaker"] != script.NARRATOR for line in spoken)
+            print(f"  [{number}] scripted: {len(spoken)} lines, {dialogue} dialogue, "
+                  f"{fallbacks} paragraph(s) left as narration, {time.monotonic() - t0:.0f}s"
+                  + (f"; new voices: {', '.join(added)}" if added else ""), flush=True)
+    return scripts, cast
+
+
+def cmd_script(args):
+    _, _, _, chapters, _, fixes, profile = prepare(args)
+    first, last = parse_range(args.chapters, len(chapters)) if args.chapters else (1, len(chapters))
+    cleaned = {n: textprep.clean_chapter(chapters[n - 1], profile, fixes.drops) for n in range(first, last + 1)}
+    voice = args.voice or ENGINE_VOICES[args.engine][0]
+    print(f"Scripting chapters {first}-{last} with {', '.join(llm_models(args))}")
+    chapter_scripts(args, cleaned, range(first, last + 1), voice)
+    print(f"Scripts in {(args.out_dir or args.epub.parent) / (args.epub.stem + '.scripts')}; "
+          f"voices in {cast_path_for(args)}")
 
 
 def format_duration(seconds):
@@ -317,7 +385,15 @@ def cmd_convert(args):
     args.voice = args.voice or ENGINE_VOICES[args.engine][0]
     synthesize, engine_id = make_synthesizer(args)
     print(f"{title} by {author}: chapters {first}-{last} of {len(chapters)}, "
-          f"{args.per_file} per file, {args.engine} voice {args.voice}")
+          f"{args.per_file} per file, {args.engine} voice {args.voice}"
+          + (", multi-voice script" if args.script else ""))
+
+    def chapter_plan(number):
+        if not args.script:
+            return one_voice_plan(args, texts[number])
+        scripts, cast = chapter_scripts(args, cleaned, [number], args.voice)
+        titles = textprep.spoken_titles(cleaned[number], starts[number - 1])
+        return script.plan_script(scripts[number], cast, [textprep.speakable(t, fixes) for t in titles], fixes)
 
     started, chars_done, chars_left = time.monotonic(), 0, sum(map(len, texts.values()))
     for part in range((first - 1) // args.per_file + 1, (last - 1) // args.per_file + 2):
@@ -335,7 +411,7 @@ def cmd_convert(args):
             chapter_title = fixes.say(textprep.full_title(cleaned[number]))   # cleaned: fuller titles, names fixed
             print(f"  [{number}/{len(chapters)}] {chapter_title[:60]}", flush=True)
             t0 = time.monotonic()
-            files.append(speak_chapter(synthesize, engine_id, args, number, texts[number], work_dir))
+            files.append(speak_chapter(synthesize, engine_id, args, number, chapter_plan(number), work_dir))
             marks.append((chapter_title, audio.duration_ms(files[-1])))
             chars_left -= len(texts[number])
             if time.monotonic() - t0 > 1:  # only count chapters actually spoken this run
@@ -389,15 +465,37 @@ def parse_args():
                        help=f"characters per speech request (default {textprep.CHUNK_CHARS}, max {textprep.MAX_CHARS})")
         p.add_argument("--out-dir", type=Path, help="where to write audio (default: next to the EPUB)")
 
+    def add_llm(p):
+        p.add_argument("--llm-url", default=os.environ.get("LLM_BASE_URL", script.DEFAULT_LLM_URL),
+                       help=f"OpenAI-compatible chat endpoint for scripts (default: $LLM_BASE_URL, "
+                            f"else OmniRoute at {script.DEFAULT_LLM_URL})")
+        p.add_argument("--llm-model", default=os.environ.get("LLM_MODEL", script.DEFAULT_LLM_MODEL),
+                       help=f"model that writes scripts (default: $LLM_MODEL, else {script.DEFAULT_LLM_MODEL})")
+        p.add_argument("--llm-fallback", default=os.environ.get("LLM_FALLBACK_MODEL", script.FALLBACK_LLM_MODEL),
+                       help=f"model to try when the first fails (default {script.FALLBACK_LLM_MODEL}; '' for none)")
+        p.add_argument("--llm-key-file", default=os.environ.get("LLM_API_KEY_FILE"),
+                       help="file holding the API key (default: $LLM_API_KEY_FILE; or set $LLM_API_KEY)")
+
     convert = sub.add_parser("convert", help="speak the book into .m4b files")
     add_common(convert)
     add_speech(convert)
-    convert.add_argument("--voice", help="voice (default: bm_george for kokoro, Freya for ollama)")
+    add_llm(convert)
+    convert.add_argument("--script", action="store_true",
+                         help="multi-voice: an LLM splits narration from dialogue and each speaker gets a voice")
+    convert.add_argument("--voice", help="voice, or narrator's voice with --script "
+                                         "(default: bm_george for kokoro, Freya for ollama)")
     convert.add_argument("--chapters", help="only these chapters, e.g. 1-3 for a test (numbers as in the check report)")
     convert.add_argument("--per-file", type=int, default=100, help="chapters per .m4b file (default 100)")
     convert.add_argument("--title", help="book title (default: from the EPUB)")
     convert.add_argument("--author", help="author (default: from the EPUB)")
     convert.add_argument("--keep-work", action="store_true", help="keep per-chapter audio after each part is built")
+
+    scr = sub.add_parser("script", help="write multi-voice scripts and the cast file, without speaking")
+    add_common(scr)
+    add_speech(scr)
+    add_llm(scr)
+    scr.add_argument("--voice", help="narrator's voice (default: bm_george)")
+    scr.add_argument("--chapters", help="only these chapters, e.g. 1-3")
 
     sample = sub.add_parser("sample", help="speak the same short passage in each voice, to compare them")
     add_common(sample)
@@ -417,7 +515,7 @@ def parse_args():
 
 def main():
     args = parse_args()
-    {"check": cmd_check, "convert": cmd_convert, "sample": cmd_sample}[args.command](args)
+    {"check": cmd_check, "convert": cmd_convert, "sample": cmd_sample, "script": cmd_script}[args.command](args)
 
 
 if __name__ == "__main__":

@@ -570,10 +570,18 @@ def speech_text(chapter, fixes, announce_section=False):
     A pause (SCENE_BREAK) follows each title. Sound effects are tamed: stretched letters
     shortened and shouted lines put in normal case, since voices drag out or spell them.
     """
+    opening = [part for title in spoken_titles(chapter, announce_section) for part in (title, SCENE_BREAK)]
+    return speakable("\n\n".join([*opening, *(calm_shouting(p) for p in chapter.paragraphs)]), fixes)
+
+
+def spoken_titles(chapter, announce_section=False):
+    """Titles read at the start of a chapter: the Book title if it starts one, then the chapter title."""
     titles = [spoken_title(chapter.section)] if announce_section and chapter.section else []
-    titles.append(spoken_title(chapter.title))
-    opening = [part for title in titles for part in (title, SCENE_BREAK)]
-    text = "\n\n".join([*opening, *(calm_shouting(p) for p in chapter.paragraphs)])
+    return titles + [spoken_title(chapter.title)]
+
+
+def speakable(text, fixes):
+    """Apply the speech rules to written text: dashes, respellings, broken characters, stretched words, numbers."""
     text = re.sub(r"\s*--+\s*", "—", text)          # typewriter dashes: 'But--' -> 'But—', a pause
     text = drop_broken_chars(fixes.say(text))       # broken letters not fixed in the fixes file: drop the '?'
     text = re.sub(r"[A-Za-z]+", lambda m: shorten_stretched(m[0]), text)
