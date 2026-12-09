@@ -80,6 +80,23 @@ sentence pacing, pronounce, casting); every count matches `docs/TESTING.md`. Add
 handling before the first full-book run: when no model answers a piece, wait 60/180/600 s and
 retry; a chapter left with >20% of quotes unplaced is narrated but its script isn't cached.
 
+**Martial World full conversion RUNNING (started 23:29)** on BugBoxU26 as a systemd user
+service `audiobook-martial-world` (nice 10, restarts after a crash and resumes; linger is on).
+- Book folder: `~/Audiobooks/Martial World/` (EPUB copied from `~/Downloads`, fixes file with
+  pinyin respellings + 35 LLM respellings from `pronounce`, `Kismet` removed by hand, cast file
+  `Martial World.cast.txt`, scripts `Martial World.scripts/`, work dir `Martial World.work/`).
+- Command: `convert --script --author "Er Gen"` (defaults: bm_george narrator, 0.95 speed,
+  3 workers x 3 threads, 100 chapters per .m4b = 23 parts). Log `~/Audiobooks/martial-world-convert.log`.
+- Estimate from the demo's rate: about 525 h of audio, about 9-12 days of compute, about 15 GB.
+  Each part (100 chapters, about 23 h of audio) lands after roughly 10-12 hours. Pauses while
+  the laptop sleeps.
+- Status: `systemctl --user status audiobook-martial-world`; progress: `tail -f
+  ~/Audiobooks/martial-world-convert.log`; stop: `systemctl --user stop audiobook-martial-world`;
+  restart with the same command (it resumes). From a non-login shell first export
+  `XDG_RUNTIME_DIR=/run/user/1000 DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus`.
+- Code changes from this run: `pronounce` now skips English words, plurals and compounds, and
+  pinyin names in Chinese books (first pass suggested Elysium = Ee-ly-zhum etc.).
+
 Next steps:
 0. Owner compares `samples/multivoice/Desolate Era - demo.m4b` with the single-voice demo;
    tune `INSIDE_PAUSE_MS`/`PARAGRAPH_END_MS`, the sentence pauses in textprep and `--speed`
