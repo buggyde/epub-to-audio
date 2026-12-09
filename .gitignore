@@ -1,0 +1,15 @@
+# Books and generated output (per-book files live next to each EPUB)
+*.epub
+*.m4b
+*.m4a
+*.wav
+*.work/
+*.cleaned.txt
+*.check.txt
+*.fixes.txt
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/

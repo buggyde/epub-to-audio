@@ -1,0 +1,104 @@
+"""Generate speech with an Ollama speech model and assemble it into M4B audiobooks with ffmpeg."""
+import hashlib
+import re
+import subprocess
+import time
+from pathlib import Path
+
+from openai import APIConnectionError, APIStatusError, BadRequestError, OpenAI
+
+
+def ollama_client(host):
+    """OpenAI-compatible client for Ollama. Accepts OLLAMA_HOST-style values like 0.0.0.0:11434."""
+    host = host.strip().rstrip("/")
+    if not host.startswith(("http://", "https://")):
+        host = "http://" + host
+    base_url = host.replace("://0.0.0.0", "://localhost") + "/v1"
+    return OpenAI(base_url=base_url, api_key="ollama")  # Ollama ignores the key
+
+
+def text_digest(*parts):
+    """Short stable hash, so audio is regenerated only when its text, model or voice changes."""
+    return hashlib.sha256("\x1f".join(parts).encode("utf-8")).hexdigest()[:12]
+
+
+def synthesize(client, model, voice, text, out_path, retries=3):
+    """Generate one WAV for `text`; keep an existing one (resume)."""
+    if out_path.exists() and out_path.stat().st_size > 0:
+        return
+    tmp = out_path.with_suffix(".part")
+    for attempt in range(1, retries + 1):
+        try:
+            with client.audio.speech.with_streaming_response.create(
+                model=model, voice=voice, input=text, response_format="wav",
+            ) as response:
+                response.stream_to_file(tmp)
+            tmp.replace(out_path)
+            return
+        except BadRequestError:
+            raise  # wrong model, voice or input: retrying won't help
+        except (APIConnectionError, APIStatusError):
+            if attempt == retries:
+                raise
+            time.sleep(2 ** attempt)
+
+
+def run_ffmpeg(*args):
+    subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", *args], check=True)
+
+
+def write_concat_list(paths, list_path):
+    """Write an ffmpeg concat-demuxer list file."""
+    lines = ["file '{}'".format(str(Path(p).resolve()).replace("'", "'\\''")) for p in paths]
+    list_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
+def encode_chapter(wav_parts, out_path, bitrate):
+    """Join a chapter's WAV chunks into one AAC .m4a; written atomically so resume is safe."""
+    list_path = out_path.with_suffix(".txt")
+    tmp = out_path.with_name(out_path.stem + ".tmp.m4a")
+    write_concat_list(wav_parts, list_path)
+    run_ffmpeg("-f", "concat", "-safe", "0", "-i", str(list_path), "-c:a", "aac", "-b:a", bitrate, str(tmp))
+    tmp.replace(out_path)
+    list_path.unlink()
+
+
+def duration_ms(path):
+    out = subprocess.run(
+        ["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "default=nw=1:nk=1", str(path)],
+        check=True, capture_output=True, text=True,
+    ).stdout
+    return int(float(out.strip()) * 1000)
+
+
+def ffmeta_escape(value):
+    return re.sub(r"([=;#\\\n])", r"\\\1", value)
+
+
+def write_chapter_metadata(title, album, author, chapters, path):
+    """Write an FFMETADATA file. `chapters` is [(chapter title, duration in ms)]."""
+    lines = [";FFMETADATA1", f"title={ffmeta_escape(title)}", f"album={ffmeta_escape(album)}",
+             f"artist={ffmeta_escape(author)}", f"album_artist={ffmeta_escape(author)}", "genre=Audiobook"]
+    start = 0
+    for chapter_title, length in chapters:
+        lines += ["[CHAPTER]", "TIMEBASE=1/1000", f"START={start}",
+                  f"END={start + length}", f"title={ffmeta_escape(chapter_title)}"]
+        start += length
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
+def build_m4b(chapter_files, metadata_path, cover, out_path):
+    """Join chapter .m4a files (no re-encode) into one .m4b with chapter marks and cover art."""
+    list_path = metadata_path.with_suffix(".list.txt")
+    tmp = out_path.with_name(out_path.stem + ".tmp.m4b")
+    write_concat_list(chapter_files, list_path)
+    args = ["-f", "concat", "-safe", "0", "-i", str(list_path), "-i", str(metadata_path)]
+    if cover:
+        args += ["-i", str(cover)]
+    args += ["-map", "0:a", "-map_metadata", "1", "-map_chapters", "1", "-c:a", "copy"]
+    if cover:
+        args += ["-map", "2:v", "-c:v", "copy", "-disposition:v:0", "attached_pic"]
+    args += ["-movflags", "+faststart", str(tmp)]
+    run_ffmpeg(*args)
+    tmp.replace(out_path)
+    list_path.unlink()
