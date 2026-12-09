@@ -102,12 +102,14 @@ def report_lines(title, author, chapters, cleaned, texts, skipped, fixes, fixes_
     missing, repeated = textprep.numbering_problems(cleaned)
     odd = textprep.unusual_characters(cleaned)
     shortest = sorted(cleaned, key=lambda c: sum(map(len, c.paragraphs)))[:5]
+    empty = [why.split(": ", 1)[1] for _, why in skipped if why.startswith(textprep.EMPTY_CHAPTER)]
     lines += ["PROBLEMS TO LOOK AT",
+              f"  Empty chapters (text missing from the EPUB): {'; '.join(empty) or 'none'}",
               f"  Missing chapter numbers: {', '.join(map(str, missing[:50])) or 'none'}",
               f"  Chapter numbers used twice: {', '.join(repeated[:50]) or 'none'}"]
     lines += [f"  Odd characters in '{t}': ...{s}..." for t, s in odd[:20]] or ["  Odd characters: none"]
     lines += ["  Shortest chapters (check nothing is cut off):"]
-    lines += [f"    {sum(map(len, c.paragraphs)):>6,} chars  {c.title}" for c in shortest]
+    lines += [f"    {sum(map(len, c.paragraphs)):>6,} chars  {textprep.full_title(c)}" for c in shortest]
 
     removed = [(reason, text, c.title) for c in cleaned for reason, text in c.removed]
     lines += ["", f"TEXT REMOVED ({len(removed):,} paragraphs)"]

@@ -102,21 +102,39 @@ def read_chapters(book):
         name = item.get_name()
         soup = make_soup(item.get_content())
         paragraphs = block_paragraphs(soup)
+        toc_title, section = titles.get(name, ("", ""))
+        title = " ".join((toc_title or first_heading(soup) or "").split())
+        if not section:
+            section, title = split_section_prefix(title)
         if sum(map(len, paragraphs)) < MIN_CHAPTER_CHARS:
-            skipped.append((name, "almost no text"))
+            number = TITLE_NUMBER.match(title)
+            if number and number[1].lower().startswith("ch"):   # a real chapter whose text is missing
+                skipped.append((name, f"{EMPTY_CHAPTER}: {', '.join(filter(None, [section, title]))}"))
+            elif not paragraphs and chapters:                    # untitled blank page mid-book
+                skipped.append((name, f"{EMPTY_CHAPTER}: blank page after '{full_title(chapters[-1])}'"))
+            else:
+                skipped.append((name, "almost no text"))
         elif looks_like_contents(paragraphs):
             skipped.append((name, "table of contents"))
+        elif is_not_story(title):
+            skipped.append((name, f"not part of the story: {title}"))
         else:
-            toc_title, section = titles.get(name, ("", ""))
-            title = " ".join((toc_title or first_heading(soup) or f"Section {len(chapters) + 1}").split())
-            if is_not_story(title):
-                skipped.append((name, f"not part of the story: {title}"))
-            else:
-                chapters.append(Chapter(title, paragraphs, section=" ".join(section.split())))
+            chapters.append(Chapter(title or f"Section {len(chapters) + 1}", paragraphs,
+                                    section=" ".join(section.split())))
     if len({c.section for c in chapters}) <= 1:  # a single enclosing entry is just the book itself
         for chapter in chapters:
             chapter.section = ""
     return chapters, skipped
+
+
+EMPTY_CHAPTER = "EMPTY, text missing from the EPUB"
+SECTION_PREFIX = re.compile(r"(?i)^((?:book|volume|vol\.?|part)\s*\d+)\s*[,:\-–—]\s*(ch(?:apter)?\.?\s*\d.*)$")
+
+
+def split_section_prefix(title):
+    """'Book 1, Chapter 6 - The Path' -> ('Book 1', 'Chapter 6 - The Path'); others -> ('', title)."""
+    match = SECTION_PREFIX.match(title)
+    return (match[1], match[2]) if match else ("", title)
 
 
 def section_label(section):
@@ -195,8 +213,12 @@ def title_key(text):
     return re.sub(r"[^a-z0-9]", "", text.lower())
 
 
-BRACKETED = re.compile(r"\s*\[([^\[\]]{1,80})\]")
+BRACKETED = re.compile(r"(\s*)\[([^\[\]]{1,3000})\]")
 NOTE_HINT = re.compile(r"(?i)=|\bi\.?e\.|\bie\b|\bch\.\s*\d|\blit(\.|erally)|\bnote\b|\bt/?l\b|\bmeans?\b")
+FOOTNOTE = re.compile(r"^\d+[.)]\s")                       # [1. In the classical Chinese ...]
+# 'Redleaf [Hongye]', 'Golden Crow [Sun]' - not 'The [Raindrop Sutra]' or 'Ning’s [Starseizing Hand]'
+AFTER_NAME = re.compile(r"\b(?!(?:The|A|An|His|Her|Its|My|Your|Our|Their|This|That|These|Those)\b)"
+                        r"[A-Z][\w’'\-]*(?<![’']s)\s*$")
 CJK = re.compile(r"\s*[(（]?[　-〿㐀-鿿豈-﫿＀-￯]+[)）]?")
 
 
@@ -206,16 +228,37 @@ def is_pinyin_phrase(text):
     return bool(words) and all(w.isalpha() and segment_pinyin(w) for w in words)
 
 
+def is_plain_english(text):
+    """True if every word is common English ('Sun', 'the Way', 'Heaven, Earth, Man')."""
+    words = re.findall(r"[A-Za-z]+", text)
+    return bool(words) and all(zipf_frequency(w.lower(), "en") >= ENGLISH_WORD_ZIPF for w in words)
+
+
+def bracket_kind(inner, text_before):
+    """'note', 'gloss' or 'name' for the contents of [ ] given the text before it.
+
+    A gloss translates the name just before it, so its contents are pinyin or plain
+    English: 'Redleaf [Hongye]', 'Dylla [Dai'ya]', 'Golden Crow [Sun]'. Anything else,
+    like "Ning's [Starseizing Hand]", is a technique or item name and stays in the story.
+    """
+    if FOOTNOTE.match(inner) or NOTE_HINT.search(inner):
+        return "note"                     # [1. Qi can mean strange] / [One mace = 3 grams]
+    if (len(inner.split()) <= 4 and AFTER_NAME.search(text_before)
+            and (is_pinyin_phrase(inner) or is_plain_english(inner))):
+        return "gloss"
+    return "name"
+
+
 def strip_bracketed(paragraph):
-    """Remove [pinyin glosses] and [translator notes]; keep other brackets. Return (text, removed)."""
+    """Remove bracketed notes and glosses, unwrap bracketed technique names. Return (text, removed)."""
     removed = []
 
     def replace(match):
-        inner = match[1].strip()
-        if is_pinyin_phrase(inner) or NOTE_HINT.search(inner):
-            removed.append(match[0].strip())
-            return ""
-        return match[0]
+        inner = match[2].strip()
+        if bracket_kind(inner, paragraph[:match.start()]) == "name":
+            return f"{match[1]}{inner}"
+        removed.append(match[0].strip())
+        return ""
     return BRACKETED.sub(replace, paragraph), removed
 
 
@@ -231,17 +274,19 @@ def strip_inline(paragraph):
 def clean_chapter(chapter, extra_drops=()):
     """Return a copy of the chapter without junk paragraphs, inline notes or repeated titles."""
     kept, removed = [], []
-    key = title_key(chapter.title)
+    keys = {title_key(chapter.title), title_key(full_title(chapter))} - {""}
     for paragraph in chapter.paragraphs:
-        reason = drop_reason(paragraph, extra_drops)
-        if reason is None and len(kept) < 3 and key and title_key(paragraph) == key:
-            reason = "repeated title"
-        if reason:
-            removed.append((reason, paragraph))
-            continue
+        # Strip inline notes first, so a footnote with a link doesn't take the story sentence with it
         text, inline = strip_inline(paragraph)
         removed += inline
-        if text:
+        if not text:
+            continue
+        reason = drop_reason(text, extra_drops)
+        if reason is None and len(kept) < 3 and title_key(text) in keys:
+            reason = "repeated title"
+        if reason:
+            removed.append((reason, text))
+        else:
             kept.append(text)
     return Chapter(chapter.title, kept, removed, chapter.section)
 
@@ -260,6 +305,7 @@ def number_suffix(raw):
 
 def spoken_title(title):
     """'Chapter 2014A – Fire God Galaxy' -> 'Chapter two thousand and fourteen A. Fire God Galaxy.'"""
+    title = re.sub(r"[\[\]]", "", title)  # 'Chapter 5 - [Soulshaker Art]'
     match = TITLE_NUMBER.match(title)
     if not match:
         return title.rstrip(".") + "."

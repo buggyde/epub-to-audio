@@ -41,6 +41,11 @@ Each rule below came from a real EPUB that needed it.
 | Pinyin glosses after names: `Dylla [Dai'ya] Leon` | Coiling Dragon | gloss removed |
 | Chinese characters in the text | Coiling Dragon | removed |
 | Chronology, glossary, credits pages | Coiling Dragon | skipped |
+| "Book 1, Chapter 6 - …" titles with a flat contents list | Desolate Era | Book split out, "Book one" announced once |
+| English glosses: `Golden Crow [Sun]`, `Redleaf [Hongye]` | Desolate Era | gloss removed |
+| Technique names in brackets: `Ning's [Starseizing Hand]` | Desolate Era | kept, brackets dropped |
+| Numbered footnotes `[1. …]`, some with web links | Desolate Era | footnote removed, sentence kept |
+| Blank chapter page | Desolate Era (after Book 25 ch 29) | flagged in the report |
 | Chinese names an English voice mangles | all | respelling suggested (Xiao becomes Shyow) |
 
 Western-style names that look like pinyin (Monica, Cena) and common English words are left
