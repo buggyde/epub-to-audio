@@ -43,6 +43,31 @@ def synthesize(client, model, voice, text, out_path, retries=3):
             time.sleep(2 ** attempt)
 
 
+def kokoro_engine(model_path, voices_path):
+    """Load Kokoro (kokoro-onnx) from its model and voices files; runs on CPU, no server needed."""
+    from kokoro_onnx import Kokoro   # optional dependency: only needed for --engine kokoro
+    for path in (model_path, voices_path):
+        if not Path(path).is_file():
+            raise FileNotFoundError(f"Kokoro file not found: {path}")
+    return Kokoro(str(model_path), str(voices_path))
+
+
+def kokoro_lang(voice):
+    """Kokoro voices starting 'b' are British English ('bm_george'); others American ('af_heart')."""
+    return "en-gb" if voice.startswith("b") else "en-us"
+
+
+def synthesize_kokoro(engine, voice, text, out_path, speed=1.0):
+    """Generate one WAV for `text` with Kokoro; keep an existing one (resume)."""
+    if out_path.exists() and out_path.stat().st_size > 0:
+        return
+    import soundfile as sf
+    samples, rate = engine.create(text, voice=voice, speed=speed, lang=kokoro_lang(voice))
+    tmp = out_path.with_name(out_path.stem + ".part.wav")
+    sf.write(tmp, samples, rate, subtype="PCM_16")
+    tmp.replace(out_path)
+
+
 def run_ffmpeg(*args):
     subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", *args], check=True)
 

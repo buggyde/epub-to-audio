@@ -190,13 +190,34 @@ def part_path(out_dir, stem, part, part_count, first, last, part_first, part_las
 PIPELINE_VERSION = "2"   # bump when audio processing changes, so cached chapters are re-made
 
 
-def speak(client, model, voice, text, out, work_dir, chunk_chars, bitrate):
+ENGINE_VOICES = {   # default voice(s) per engine: (convert, sample)
+    "kokoro": ("bm_george", "bm_george,bm_lewis,bf_emma,bf_isabella"),
+    "ollama": ("Freya", "Freya,Harper,Sterling,Toby"),
+}
+
+
+def make_synthesizer(args):
+    """Return (synthesize(voice, text, wav_path), engine id for cache keys) for the chosen engine."""
+    if args.engine == "kokoro":
+        try:
+            engine = audio.kokoro_engine(args.kokoro_model, args.kokoro_voices)
+        except (ImportError, FileNotFoundError) as err:
+            sys.exit(f"Kokoro isn't ready: {err}\n"
+                     "Install it with: pip install kokoro-onnx soundfile, and pass --kokoro-model and "
+                     "--kokoro-voices (or set KOKORO_MODEL and KOKORO_VOICES).")
+        engine_id = f"kokoro:{Path(args.kokoro_model).name}:{args.speed}"
+        return (lambda voice, text, wav: audio.synthesize_kokoro(engine, voice, text, wav, args.speed)), engine_id
+    client = audio.ollama_client(args.host)
+    return (lambda voice, text, wav: audio.synthesize(client, args.model, voice, text, wav)), f"ollama:{args.model}"
+
+
+def speak(synthesize, engine_id, voice, text, out, work_dir, chunk_chars, bitrate):
     """Speak `text` into the .m4a `out`: synthesize each chunk, then trim, pause and normalise."""
     plan = []
     for item in textprep.plan_speech(text, chunk_chars):
         if isinstance(item, str):
-            wav = work_dir / f"chunk-{audio.text_digest(model, voice, item)}.wav"
-            audio.synthesize(client, model, voice, item, wav)
+            wav = work_dir / f"chunk-{audio.text_digest(engine_id, voice, item)}.wav"
+            synthesize(voice, item, wav)
             item = wav
         plan.append(item)
     audio.encode_chapter(plan, out, bitrate)
@@ -205,15 +226,15 @@ def speak(client, model, voice, text, out, work_dir, chunk_chars, bitrate):
             item.unlink(missing_ok=True)
 
 
-def speak_chapter(client, args, number, text, work_dir):
+def speak_chapter(synthesize, engine_id, args, number, text, work_dir):
     """Return the chapter's .m4a, generating it unless an up-to-date one exists."""
-    digest = audio.text_digest(PIPELINE_VERSION, args.model, args.voice, args.bitrate, str(args.chunk_chars), text)
+    digest = audio.text_digest(PIPELINE_VERSION, engine_id, args.voice, args.bitrate, str(args.chunk_chars), text)
     out = work_dir / f"ch{number:05d}-{digest}.m4a"
     if out.exists():
         return out
     for stale in work_dir.glob(f"ch{number:05d}-*.m4a"):
-        stale.unlink()  # text, voice, model or settings changed since this was made
-    speak(client, args.model, args.voice, text, out, work_dir, args.chunk_chars, args.bitrate)
+        stale.unlink()  # text, voice, engine or settings changed since this was made
+    speak(synthesize, engine_id, args.voice, text, out, work_dir, args.chunk_chars, args.bitrate)
     return out
 
 
@@ -259,12 +280,13 @@ def cmd_sample(args):
     out_dir = args.out_dir or args.epub.parent
     work_dir = out_dir / f"{args.epub.stem}.work"
     work_dir.mkdir(parents=True, exist_ok=True)
-    client = audio.ollama_client(args.host)
-    print(f"Sample from '{textprep.full_title(chapter)}' ({len(text):,} characters)")
-    for voice in [v.strip() for v in args.voices.split(",") if v.strip()]:
+    synthesize, engine_id = make_synthesizer(args)
+    voices = args.voices or ENGINE_VOICES[args.engine][1]
+    print(f"Sample from '{textprep.full_title(chapter)}' ({len(text):,} characters), engine {args.engine}")
+    for voice in [v.strip() for v in voices.split(",") if v.strip()]:
         out = out_dir / f"{args.epub.stem} - sample - {voice}.m4a"
         started = time.monotonic()
-        speak(client, args.model, voice, text, out, work_dir, args.chunk_chars, args.bitrate)
+        speak(synthesize, engine_id, voice, text, out, work_dir, args.chunk_chars, args.bitrate)
         took = time.monotonic() - started
         print(f"  {voice}: {out.name}  ({audio.duration_ms(out) / 1000:.0f}s of audio in {took:.0f}s)")
     if not any(work_dir.iterdir()):
@@ -292,9 +314,10 @@ def cmd_convert(args):
     cleaned = {n: textprep.clean_chapter(chapters[n - 1], profile, fixes.drops) for n in range(first, last + 1)}
     texts = {n: textprep.speech_text(cleaned[n], fixes, starts[n - 1]) for n in cleaned}
     part_count = -(-len(chapters) // args.per_file)
-    client = audio.ollama_client(args.host)
+    args.voice = args.voice or ENGINE_VOICES[args.engine][0]
+    synthesize, engine_id = make_synthesizer(args)
     print(f"{title} by {author}: chapters {first}-{last} of {len(chapters)}, "
-          f"{args.per_file} per file, voice {args.voice}")
+          f"{args.per_file} per file, {args.engine} voice {args.voice}")
 
     started, chars_done, chars_left = time.monotonic(), 0, sum(map(len, texts.values()))
     for part in range((first - 1) // args.per_file + 1, (last - 1) // args.per_file + 2):
@@ -312,7 +335,7 @@ def cmd_convert(args):
             chapter_title = fixes.say(textprep.full_title(cleaned[number]))   # cleaned: fuller titles, names fixed
             print(f"  [{number}/{len(chapters)}] {chapter_title[:60]}", flush=True)
             t0 = time.monotonic()
-            files.append(speak_chapter(client, args, number, texts[number], work_dir))
+            files.append(speak_chapter(synthesize, engine_id, args, number, texts[number], work_dir))
             marks.append((chapter_title, audio.duration_ms(files[-1])))
             chars_left -= len(texts[number])
             if time.monotonic() - t0 > 1:  # only count chapters actually spoken this run
@@ -350,8 +373,17 @@ def parse_args():
     add_common(check)
 
     def add_speech(p):
-        p.add_argument("--model", default="phonon")
-        p.add_argument("--host", default=os.environ.get("OLLAMA_HOST", "http://localhost:11434"))
+        p.add_argument("--engine", choices=list(ENGINE_VOICES), default=os.environ.get("TTS_ENGINE", "kokoro"),
+                       help="kokoro: local Kokoro model (CPU, no server); ollama: an Ollama speech model "
+                            "(default: $TTS_ENGINE, else kokoro)")
+        p.add_argument("--kokoro-model", default=os.environ.get("KOKORO_MODEL", "kokoro-v1.0.onnx"),
+                       help="Kokoro model file (default: $KOKORO_MODEL, else ./kokoro-v1.0.onnx)")
+        p.add_argument("--kokoro-voices", default=os.environ.get("KOKORO_VOICES", "voices-v1.0.bin"),
+                       help="Kokoro voices file (default: $KOKORO_VOICES, else ./voices-v1.0.bin)")
+        p.add_argument("--speed", type=float, default=1.0, help="Kokoro speaking speed (default 1.0)")
+        p.add_argument("--model", default="phonon", help="Ollama speech model (with --engine ollama)")
+        p.add_argument("--host", default=os.environ.get("OLLAMA_HOST", "http://localhost:11434"),
+                       help="Ollama server (with --engine ollama)")
         p.add_argument("--bitrate", default="64k")
         p.add_argument("--chunk-chars", type=int, default=textprep.CHUNK_CHARS,
                        help=f"characters per speech request (default {textprep.CHUNK_CHARS}, max {textprep.MAX_CHARS})")
@@ -360,7 +392,7 @@ def parse_args():
     convert = sub.add_parser("convert", help="speak the book into .m4b files")
     add_common(convert)
     add_speech(convert)
-    convert.add_argument("--voice", default="Freya", help="phonon voices: Freya, Harper, Sterling, Toby")
+    convert.add_argument("--voice", help="voice (default: bm_george for kokoro, Freya for ollama)")
     convert.add_argument("--chapters", help="only these chapters, e.g. 1-3 for a test (numbers as in the check report)")
     convert.add_argument("--per-file", type=int, default=100, help="chapters per .m4b file (default 100)")
     convert.add_argument("--title", help="book title (default: from the EPUB)")
@@ -370,7 +402,8 @@ def parse_args():
     sample = sub.add_parser("sample", help="speak the same short passage in each voice, to compare them")
     add_common(sample)
     add_speech(sample)
-    sample.add_argument("--voices", default="Freya,Harper,Sterling,Toby", help="comma-separated voices to try")
+    sample.add_argument("--voices", help="comma-separated voices to try (default: four per engine, e.g. "
+                                         "bm_george,bm_lewis,bf_emma,bf_isabella for kokoro)")
     sample.add_argument("--chapter", type=int, default=1, help="chapter to take the passage from (default 1)")
     sample.add_argument("--chars", type=int, default=1500, help="approximate passage length (default 1500)")
 
