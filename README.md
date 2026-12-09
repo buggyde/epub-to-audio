@@ -50,7 +50,7 @@ evidence. Change that line (or pass `--profile`) if it guessed wrong.
 |---|---|---|
 | Title page, contents page in the reading order | Martial World | skipped |
 | Front/back matter: copyright, dedication, about the author, also by, acknowledgements | published books | skipped |
-| Reference pages: chronology, glossary, credits | Coiling Dragon | skipped |
+| Reference pages: chronology, glossary, credits, "Terminology of…" | Coiling Dragon, Dune | skipped |
 | Chapter title repeated 2-3 times at the top | Martial World, Coiling Dragon | title spoken once |
 | Scene breaks (`…`, `…..`, `***`) | all three | 1.5 s pause |
 | Footnote markers `[1]` and footnotes `[1. …]`, some with web links | Desolate Era | removed, sentence kept |
@@ -62,16 +62,22 @@ evidence. Change that line (or pass `--profile`) if it guessed wrong.
 | Book sections, numbering restarting per Book | Coiling Dragon | "Book 10, Chapter 1"; "Book ten" announced once |
 | "Book 1, Chapter 6 - …" titles with a flat contents list | Desolate Era | same as above |
 | Split chapters `314.2`, `924(A)`, `2014A`; Roman numerals `Chapter IV` | Martial World | "part two", "A", "Chapter four" |
+| No usable chapters: whole book in a few big files (PDF conversions) | Dune | chapters rebuilt at the repeated separator line; "Book Two / MUAD'DIB" lines become Books; front matter dropped |
+| "Appendix III" label glued to the text or a title wrapped over lines | Dune | label becomes the title |
+| Paragraphs broken mid-sentence, titles broken mid-word ("Marvel Blue Cit" + "y") | Dune, Martial World | rejoined; the fuller title is used |
+| Typewriter dashes `--` | Dune | proper dash, so the voice pauses |
+| Placeholder title in the EPUB ("book_15: 0-1199") | Warlock of the Magus World | file name used instead |
 | Numbers and stretched sound effects ("Whoooosh") | all | spelled out, shortened |
 
 ### Translated-novel rules (`translated` and `chinese`)
 
 | Problem | Seen in | Rule |
 |---|---|---|
-| Translator credits, `TL/N:` notes, `[One mace = 3 grams]` | Martial World | removed |
+| Translator credits, `TL/N:` notes, `[Note – …]`, `[One mace = 3 grams]` | Martial World, Desolate Era | removed |
+| In-story bracketed messages: `[Beep! … Please take note!]`, stat screens | Warlock of the Magus World | kept as story |
 | Pinyin glosses after names: `Dylla [Dai'ya] Leon` | Coiling Dragon | removed |
 | English glosses: `Golden Crow [Sun]`, `Redleaf [Hongye]` | Desolate Era | removed |
-| Chinese characters in the text | Coiling Dragon, Desolate Era | removed |
+| Chinese characters in the text | Coiling Dragon, Desolate Era, Warlock | removed |
 
 ### Chinese-name rule (`chinese`)
 
@@ -88,7 +94,7 @@ Everything removed is listed in the check report.
 Xiao = Shyow           # say Xiao as Shyow (whole word, case-sensitive)
 Dao = Dow              # add your own
 Podao =                # leave a word out
-! ^Sponsored chapter   # skip any paragraph matching this pattern
+! ^Thanks to patrons    # skip any paragraph matching this pattern
 !! Side Story          # skip whole chapters whose title matches
 ```
 

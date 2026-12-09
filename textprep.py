@@ -40,7 +40,7 @@ class Chapter:
 
 # Pages that aren't story (matched anywhere in a title that isn't 'Chapter N'): reference pages
 # in web novels, and the front and back matter of published books
-NOT_STORY = re.compile(r"(?i)\b(chronology|timeline|glossary|credits|copyright|table of contents"
+NOT_STORY = re.compile(r"(?i)\b(chronology|timeline|glossary|terminology of|credits|copyright|table of contents"
                        r"|character list|list of characters|dramatis personae"
                        r"|about the (author|translator|publisher)|acknowledge?ments?|dedication"
                        r"|(also|other books) by|praise for|newsletter|bibliography|sneak peek|excerpt from)\b")
@@ -127,10 +127,110 @@ def read_chapters(book):
         else:
             chapters.append(Chapter(title or f"Section {len(chapters) + 1}", paragraphs,
                                     section=" ".join(section.split())))
+    if chapters and sum(len("".join(c.paragraphs)) for c in chapters) / len(chapters) > REBUILD_AVG_CHARS:
+        chapters, front = rebuild_chapters(chapters)   # e.g. a PDF conversion split into files by size
+        skipped += front
     if len({c.section for c in chapters}) <= 1:  # a single enclosing entry is just the book itself
         for chapter in chapters:
             chapter.section = ""
     return chapters, skipped
+
+
+# ---------- Rebuilding chapters for books with no usable structure ----------
+
+REBUILD_AVG_CHARS = 60000     # 'chapters' averaging more than this mean the files aren't chapters
+SECTION_HEADING = re.compile(r"(?i)^(book|part|volume)\s+(\d+|[a-z]+)$")   # 'Book 1', 'Book Two'
+LABELLED = re.compile(r"(?i)^((?:appendix|prologue|epilogue|interlude|afterword|foreword|preface)"
+                      r"(?:\s+(?:[IVXLC]+|\d+)\b)?)[\s:.\-–—]*")
+WORD_NUMBERS = {w: i for i, w in enumerate(
+    "zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen "
+    "sixteen seventeen eighteen nineteen twenty".split())}
+
+
+def chapter_separator(paragraphs):
+    """The symbol-only line repeated most often ('= = = = = =') if it occurs 3+ times, else None."""
+    lines = Counter(p for p in paragraphs if re.fullmatch(r"[^A-Za-z0-9]+", p))
+    line, count = lines.most_common(1)[0] if lines else (None, 0)
+    return line if count >= 3 else None
+
+
+def is_heading_line(text):
+    """Short line without sentence punctuation at the end: 'Book Two', 'MUAD'DIB', 'Appendix I: ...'."""
+    return len(text) <= 120 and not re.search(r"[.!?,;\"”’]$", text)
+
+
+def section_name(heading_lines):
+    """['Book Two', "MUAD'DIB"] -> "Book 2: Muad'Dib"; None if this isn't a Book/Part heading."""
+    match = SECTION_HEADING.match(heading_lines[0]) if heading_lines else None
+    if not match:
+        return None
+    number = WORD_NUMBERS.get(match[2].lower(), match[2])
+    name = f"{match[1].capitalize()} {number}"
+    subtitle = " ".join(heading_lines[1:])
+    return f"{name}: {subtitle.title() if subtitle.isupper() else subtitle}" if subtitle else name
+
+
+def split_heading(paragraphs, limit=3):
+    """Return (heading lines, rest): up to `limit` leading heading lines."""
+    count = 0
+    while count < min(limit, len(paragraphs) - 1) and is_heading_line(paragraphs[count]):
+        count += 1
+    return paragraphs[:count], paragraphs[count:]
+
+
+def rebuild_chapters(chapters):
+    """Re-split a book whose files aren't chapters at its repeated separator line.
+
+    Text before the first chapter is front matter (title, copyright, converter
+    credits) and is dropped, except a 'Book 1' heading at its end. Headings like
+    'Book Two' / 'MUAD'DIB' start a Book section; other headings ('Appendix I: ...')
+    become the chapter title; untitled chapters are numbered within their Book.
+    Returns (chapters, [(name, reason)] for dropped parts).
+    """
+    paragraphs = [p for c in chapters for p in c.paragraphs]
+    separator = chapter_separator(paragraphs)
+    if not separator:
+        return chapters, []
+    segments, current = [], []
+    for paragraph in paragraphs:
+        if paragraph == separator:
+            segments.append(current)
+            current = []
+        else:
+            current.append(paragraph)
+    segments.append(current)
+
+    rebuilt, skipped, section, number, carried = [], [], "", 0, []
+    for index, segment in enumerate(segments):
+        # A 'Book N' heading at the end of a segment (front matter) belongs to the next one
+        tail = next((i for i in range(max(0, len(segment) - 3), len(segment))
+                     if SECTION_HEADING.match(segment[i])), None)
+        heading_tail, segment = (segment[tail:], segment[:tail]) if tail is not None else ([], segment)
+        heading, body = split_heading(carried + segment)
+        carried = heading_tail
+        if index == 0 or sum(map(len, body)) < MIN_CHAPTER_CHARS:
+            if segment:
+                skipped.append(("text before chapter 1" if index == 0 else f"part {index + 1}",
+                                "front matter or almost no text"))
+            continue
+        label = LABELLED.match(heading[0] if heading else body[0])
+        if (name := section_name(heading)):
+            section, number, title = name, 1, "Chapter 1"
+        elif label:   # 'Appendix III: Report on...' (title may be glued to the text or wrap lines)
+            word, *numeral = label[1].split()
+            section, title = "", " ".join([word.capitalize(), *(n.upper() for n in numeral)])
+            rest = (heading + body)[0][label.end():].strip()
+            body = ([rest] if rest else []) + (heading + body)[1:]
+        elif heading:
+            section, title, body = "", heading[0], heading[1:] + body
+        else:
+            number += 1
+            title = f"Chapter {number}"
+        if is_not_story(title):
+            skipped.append((title, f"not part of the story: {title}"))
+        else:
+            rebuilt.append(Chapter(title, body, section=section))
+    return rebuilt, skipped
 
 
 EMPTY_CHAPTER = "EMPTY, text missing from the EPUB"
@@ -166,12 +266,16 @@ def section_starts(chapters):
     return starts
 
 
+PLACEHOLDER_TITLE = re.compile(r"(?i)^(untitled|unknown|book)?[\w ]*_\d+|\d+\s*-\s*\d+\s*$|^(untitled|unknown)\b")
+
+
 def read_metadata(book):
-    """Return (title, author); either may be empty."""
+    """Return (title, author); either may be empty. Placeholder titles ('book_15: 0-1199') count as empty."""
     def first(field_name):
         values = book.get_metadata("DC", field_name)
         return values[0][0].strip() if values else ""
-    return first("title"), first("creator")
+    title = first("title")
+    return ("" if PLACEHOLDER_TITLE.search(title) else title), first("creator")
 
 
 def cover_image(book):
@@ -223,7 +327,12 @@ def title_key(text):
 
 
 BRACKETED = re.compile(r"(\s*)\[([^\[\]]{1,3000})\]")
-NOTE_HINT = re.compile(r"(?i)=|\bi\.?e\.|\bie\b|\bch\.\s*\d|\blit(\.|erally)|\bnote\b|\bt/?l\b|\bmeans?\b")
+# Translator notes start with a marker ('TL –', 'Note –', "Translator's note –"); short explanations
+# ('One mace = 3 grams') give themselves away with these words. A bracket that merely contains
+# 'note' is story text, e.g. a system message: '[Beep! ... Please take note!]'
+NOTE_START = re.compile(r"(?i)^(t/?l|t/?n|e/?n|note|(translator|editor|author)[’']?s? notes?)\b")
+NOTE_HINT = re.compile(r"(?i)=|\bi\.?e\.|\bie\b|\bch\.\s*\d|\blit(\.|erally)|\bmeans?\b")
+SHORT_NOTE_CHARS = 80
 FOOTNOTE = re.compile(r"^(\d+|[a-z]|\*+)$|^\d+[.)]\s")    # markers [1] [a] [*], notes [1. In the classical...]
 # 'Redleaf [Hongye]', 'Golden Crow [Sun]' - not 'The [Raindrop Sutra]' or 'Ning’s [Starseizing Hand]'
 AFTER_NAME = re.compile(r"\b(?!(?:The|A|An|His|Her|Its|My|Your|Our|Their|This|That|These|Those)\b)"
@@ -252,7 +361,10 @@ def bracket_kind(inner, text_before, profile):
     is removed. Anything else, like "Ning's [Starseizing Hand]", is story text:
     the words stay, the brackets go.
     """
-    if FOOTNOTE.match(inner) or (profile.translator_notes and NOTE_HINT.search(inner)):
+    if FOOTNOTE.match(inner):
+        return "note"
+    if profile.translator_notes and (NOTE_START.match(inner)
+                                     or (len(inner) <= SHORT_NOTE_CHARS and NOTE_HINT.search(inner))):
         return "note"
     if (profile.glosses and len(inner.split()) <= 4 and AFTER_NAME.search(text_before)
             and (is_pinyin_phrase(inner) or is_plain_english(inner))):
@@ -287,19 +399,36 @@ def strip_inline(paragraph, profile):
     return " ".join(text.split()), removed
 
 
+def rejoin_broken(paragraphs):
+    """Join paragraphs split mid-sentence (a PDF conversion artefact): no end punctuation + lowercase next."""
+    joined = []
+    for paragraph in paragraphs:
+        if joined and re.fullmatch(r"[a-z]{1,3}", paragraph) and re.search(r"[A-Za-z]$", joined[-1]):
+            joined[-1] += paragraph                       # word split across lines: 'Blue Cit' + 'y'
+        elif joined and re.match(r"[a-z]", paragraph) and not re.search(r"[.!?:;\"”’'—)\]\-]$", joined[-1]):
+            joined[-1] = f"{joined[-1]} {paragraph}"
+        else:
+            joined.append(paragraph)
+    return joined
+
+
 def clean_chapter(chapter, profile, extra_drops=()):
     """Return a copy of the chapter without junk paragraphs, inline notes or repeated titles."""
-    kept, removed = [], []
+    kept, removed, title = [], [], chapter.title
     keys = {title_key(chapter.title), title_key(full_title(chapter))} - {""}
-    for paragraph in chapter.paragraphs:
+    for paragraph in rejoin_broken(chapter.paragraphs):
         # Strip inline notes first, so a footnote with a link doesn't take the story sentence with it
         text, inline = strip_inline(paragraph, profile)
         removed += inline
         if not text:
             continue
         reason = drop_reason(text, profile, extra_drops)
-        if reason is None and len(kept) < 3 and title_key(text) in keys:
-            reason = "repeated title"
+        if reason is None and len(kept) < 3 and keys:
+            key = title_key(text)
+            if key in keys:
+                reason = "repeated title"
+            elif any(len(k) >= 8 and key.startswith(k) and len(key) - len(k) <= 3 for k in keys):
+                reason, title = "repeated title", text    # fuller title: 'Marvel Blue Cit' -> '...City'
         if reason:
             removed.append((reason, text))
             if reason.startswith("no words") and kept and kept[-1] != SCENE_BREAK:
@@ -308,7 +437,7 @@ def clean_chapter(chapter, profile, extra_drops=()):
             kept.append(text)
     while kept and kept[-1] == SCENE_BREAK:
         kept.pop()
-    return Chapter(chapter.title, kept, removed, chapter.section)
+    return Chapter(title, kept, removed, chapter.section)
 
 
 # ---------- Making text speakable ----------
@@ -323,7 +452,7 @@ def number_suffix(raw):
     return (raw or "").strip(".()").upper()
 
 
-ROMAN_TITLE = re.compile(r"^((?i:chapter|book|part|volume))\s+([IVXLCDM]+)\b")   # numerals must be capitals
+ROMAN_TITLE = re.compile(r"^((?i:chapter|book|part|volume|appendix))\s+([IVXLCDM]+)\b")   # numerals must be capitals
 ROMAN_VALUES = {"I": 1, "V": 5, "X": 10, "L": 50, "C": 100, "D": 500, "M": 1000}
 
 
@@ -372,6 +501,7 @@ def speech_text(chapter, fixes, announce_section=False):
     titles.append(spoken_title(chapter.title))
     opening = [part for title in titles for part in (title, SCENE_BREAK)]
     text = "\n\n".join([*opening, *chapter.paragraphs])
+    text = re.sub(r"\s*--+\s*", "—", text)          # typewriter dashes: 'But--' -> 'But—', a pause
     return spell_out_numbers(STRETCHED.sub(r"\1\1", fixes.say(text)))
 
 
