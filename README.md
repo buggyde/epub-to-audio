@@ -2,7 +2,8 @@
 
 Turns EPUBs into `.m4b` audiobooks with chapter marks and cover art, using a local speech
 model: Kokoro by default (runs on the CPU, about 2.4x real-time on BugBoxU26), or an Ollama
-speech model such as `phonon` (`--engine ollama`; needs an NVIDIA GPU on Linux). Works for any book; translated Asian web novels get extra
+speech model such as `phonon` (`--engine ollama`; needs an NVIDIA GPU on Linux).
+Works for any book; translated Asian web novels get extra
 clean-up rules.
 
 ## Setup (once)
@@ -126,7 +127,7 @@ you how long a whole book will take on your machine.
 
 `convert`: `--voice` (Kokoro: `bm_george` default, `bm_lewis`, `bf_emma`, `bf_isabella`, `af_heart`…), `--per-file N`, `--chapters 1-50`, `--title`,
 `--author`, `--keep-work`.
-`sample`: `--voices Freya,Toby`, `--chapter N`, `--chars 1500`.
+`sample`: `--voices bm_george,bf_emma`, `--chapter N`, `--chars 1500`.
 All commands: `--profile general|translated|chinese`, `--fixes FILE`.
 `convert` and `sample`: `--engine kokoro|ollama`, `--speed` (Kokoro), `--kokoro-model`,
 `--kokoro-voices`, `--model` and `--host` (Ollama), `--bitrate 64k`,
