@@ -12,6 +12,7 @@ The API key comes from the LLM_API_KEY environment variable or a key file, never
 import json
 import os
 import re
+import time
 from collections import Counter
 from pathlib import Path
 
@@ -22,6 +23,8 @@ NARRATOR = "NARRATOR"
 SCRIPT_VERSION = "2"            # bump when the prompt or line format changes, so scripts are re-made
 PIECE_CHARS = 3500              # characters of story sent per request
 LLM_TIMEOUT_S = 150             # per request; a stalled request moves on to the next model
+RETRY_WAITS_S = (60, 180, 600)  # when no model answers (outage, rate limit): wait, then try them all again
+MAX_UNPLACED_SHARE = 0.2        # a script with more quotes than this left unplaced isn't cached, so it is retried
 INSIDE_PAUSE_MS = 250           # between narration and speech within a paragraph
 PARAGRAPH_END_MS = 600          # after a paragraph
 TRAILING_EXTRA_MS = 250         # more after a line trailing off ('…', '—')
@@ -179,8 +182,12 @@ def pieces(paragraphs, limit=PIECE_CHARS):
     return groups
 
 
-def attribute_quotes(client, models, paragraphs, segments, known_speakers):
-    """{quote id: (speaker, gender, delivery)} for the chapter; returns (speakers, quotes left unknown)."""
+def attribute_quotes(client, models, paragraphs, segments, known_speakers, sleep=None):
+    """{quote id: (speaker, gender, delivery)} for the chapter; returns (speakers, quotes left unknown).
+
+    When no model answers a piece at all, waits (RETRY_WAITS_S) and asks again, so a short
+    outage or rate limit on the free models doesn't leave a chapter narrated.
+    """
     by_p = {}
     for seg in segments:
         if not seg.get("scene_break"):
@@ -191,18 +198,26 @@ def attribute_quotes(client, models, paragraphs, segments, known_speakers):
         if not wanted:
             continue
         numbered = "\n\n".join(f"[{p}] {marked_paragraph(paragraphs[p], by_p[p])}" for p in group)
-        for model in models:
-            print(f"      piece {n}/{len(groups)}: {len(wanted)} quotes, {model}", flush=True)
-            try:
-                found = ask_for_speakers(client, model, numbered, known_speakers)
-            except Exception as err:   # network, rate limit or bad JSON: try the next model
-                print(f"      {model}: {type(err).__name__}: {str(err)[:120]}", flush=True)
-                continue
-            got = {q: tidy_speaker(found[q]) for q in wanted if q in found}
-            for q, value in got.items():
-                speakers.setdefault(q, value)
-            known_speakers.update(s for s, _, _ in got.values() if s != NARRATOR and not s.startswith("Unknown"))
-            if len(got) >= 0.9 * len(wanted):
+        for wait in (0, *RETRY_WAITS_S):
+            if wait:
+                print(f"      no model answered; trying again in {wait}s", flush=True)
+                (sleep or time.sleep)(wait)
+            answered = False
+            for model in models:
+                print(f"      piece {n}/{len(groups)}: {len(wanted)} quotes, {model}", flush=True)
+                try:
+                    found = ask_for_speakers(client, model, numbered, known_speakers)
+                except Exception as err:   # network, rate limit or bad JSON: try the next model
+                    print(f"      {model}: {type(err).__name__}: {str(err)[:120]}", flush=True)
+                    continue
+                answered = True
+                got = {q: tidy_speaker(found[q]) for q in wanted if q in found}
+                for q, value in got.items():
+                    speakers.setdefault(q, value)
+                known_speakers.update(s for s, _, _ in got.values() if s != NARRATOR and not s.startswith("Unknown"))
+                if len(got) >= 0.9 * len(wanted):
+                    break
+            if answered:
                 break
     total = sum(1 for seg in segments if seg.get("q"))
     return speakers, total - len(speakers)
@@ -241,10 +256,10 @@ def build_lines(paragraphs, segments, speakers):
     return [line for line in lines if line.get("scene_break") or re.search(r"\w", line["text"])]
 
 
-def script_chapter(client, models, paragraphs, known_speakers):
+def script_chapter(client, models, paragraphs, known_speakers, sleep=None):
     """Script one cleaned chapter. Returns (lines, quotes whose speaker wasn't found)."""
     segments = chapter_segments(paragraphs)
-    speakers, unknown = attribute_quotes(client, models, paragraphs, segments, known_speakers)
+    speakers, unknown = attribute_quotes(client, models, paragraphs, segments, known_speakers, sleep)
     return build_lines(paragraphs, segments, speakers), unknown
 
 
@@ -264,6 +279,11 @@ def load_or_make_script(client, models, script_dir, number, paragraphs, known_sp
     for stale in script_dir.glob(f"ch{number:05d}-*.json"):
         stale.unlink()
     lines, unknown = script_chapter(client, models, paragraphs, known_speakers)
+    quotes = sum(1 for seg in chapter_segments(paragraphs) if seg.get("q"))
+    if unknown > max(2, MAX_UNPLACED_SHARE * quotes):   # the LLM mostly failed: use it, but ask again next run
+        print(f"      warning: {unknown} of {quotes} quotes have no speaker; read by the narrator, "
+              "and this chapter's script will be made again on the next run", flush=True)
+        return lines, unknown, True
     script_dir.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(".tmp")
     tmp.write_text(json.dumps(lines, ensure_ascii=False, indent=1), encoding="utf-8")

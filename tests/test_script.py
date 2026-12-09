@@ -80,6 +80,24 @@ class ScriptTests(unittest.TestCase):
         self.assertIn("The sign read Hall of Judgement in old letters.", by_text)
         self.assertTrue(any(line.get("scene_break") for line in lines))
 
+    def test_outage_waits_and_retries(self):
+        waits = []
+        client = FakeClient(RuntimeError("down"), RuntimeError("down"), FIRST, SECOND)
+        lines, unknown = script.script_chapter(client, ["m"], PARAGRAPHS, set(), sleep=waits.append)
+        self.assertEqual(waits, list(script.RETRY_WAITS_S[:2]))
+        self.assertIn("Unknown male", {line.get("speaker") for line in lines})
+
+    def test_failed_script_not_cached(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            client = FakeClient(*[RuntimeError("down")] * 8)
+            script.time.sleep, real = (lambda _: None), script.time.sleep
+            try:
+                lines, unknown, made = script.load_or_make_script(client, ["m"], Path(tmp), 1, PARAGRAPHS, set())
+            finally:
+                script.time.sleep = real
+            self.assertEqual(unknown, 5)
+            self.assertFalse(list(Path(tmp).glob("*.json")))
+
     def test_failing_model_falls_back_to_next(self):
         _, lines, unknown = self.script(RuntimeError("rate limited"), FIRST, SECOND, SECOND, models=("a", "b"))
         self.assertIn("Unknown male", {line.get("speaker") for line in lines})

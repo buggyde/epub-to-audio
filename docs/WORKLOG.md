@@ -75,6 +75,11 @@ as a comment in the cast file; `gender_mismatches` warns (never edits) when a ca
 gender (`bm_`/`am_` male, `bf_`/`af_` female) disagrees. 27 offline tests. The demo cast is
 all male and correct; not re-run on the laptop.
 
+**Regression re-run (23:35)**: all 7 real books re-checked after today's changes (script route,
+sentence pacing, pronounce, casting); every count matches `docs/TESTING.md`. Added LLM outage
+handling before the first full-book run: when no model answers a piece, wait 60/180/600 s and
+retry; a chapter left with >20% of quotes unplaced is narrated but its script isn't cached.
+
 Next steps:
 0. Owner compares `samples/multivoice/Desolate Era - demo.m4b` with the single-voice demo;
    tune `INSIDE_PAUSE_MS`/`PARAGRAPH_END_MS`, the sentence pauses in textprep and `--speed`

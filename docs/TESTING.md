@@ -43,3 +43,5 @@ Run a fake speech server that returns a 1 s tone padded with 0.4 s of silence ea
 `convert BOOK.epub --chapters 1-2 --per-file 2 --host 127.0.0.1:PORT`. Check with ffprobe that
 chapters and cover are present, and that silence at chunk edges is trimmed (each chunk about
 1.16 s) with 1.5 s pauses after titles and 0.45 s between chunks.
+
+Last full re-run: 2026-12-09 23:35, after the multi-voice/pacing/pronounce work: all counts unchanged.
