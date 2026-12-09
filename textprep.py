@@ -22,6 +22,10 @@ warnings.filterwarnings("ignore", category=XMLParsedAsHTMLWarning)  # EPUB XHTML
 
 MIN_CHAPTER_CHARS = 200   # spine items with less text (title pages, separators) are skipped
 MAX_CHARS = 4000          # Ollama speech input limit is 4,096 characters per request
+CHUNK_CHARS = 1200        # target request size: shorter chunks keep the voice's delivery steady
+SCENE_BREAK = "* * *"     # marks a longer pause: scene breaks, and after spoken titles
+PARAGRAPH_PAUSE_MS = 450  # silence between chunks (chunks always end at a paragraph)
+SCENE_PAUSE_MS = 1500     # silence at SCENE_BREAK
 BLOCK_TAGS = ["p", "h1", "h2", "h3", "h4", "h5", "h6", "li", "blockquote",
               "div", "pre", "td", "dd", "dt"]
 
@@ -286,8 +290,12 @@ def clean_chapter(chapter, extra_drops=()):
             reason = "repeated title"
         if reason:
             removed.append((reason, text))
+            if reason.startswith("no words") and kept and kept[-1] != SCENE_BREAK:
+                kept.append(SCENE_BREAK)          # keep the scene break as a pause
         else:
             kept.append(text)
+    while kept and kept[-1] == SCENE_BREAK:
+        kept.pop()
     return Chapter(chapter.title, kept, removed, chapter.section)
 
 
@@ -328,11 +336,36 @@ def spell_out_numbers(text):
     return re.sub(r"\b\d+\b", lambda m: num2words(int(m[0])), text)
 
 
+STRETCHED = re.compile(r"([a-z])\1{2,}")   # 'Whoooosh', 'Ahhhhh' (lowercase only: leaves 'III' alone)
+
+
 def speech_text(chapter, fixes, announce_section=False):
-    """Full text to speak for a cleaned chapter: Book title if it starts one, chapter title, then the body."""
-    opening = [spoken_title(chapter.section)] if announce_section and chapter.section else []
-    text = "\n\n".join([*opening, spoken_title(chapter.title), *chapter.paragraphs])
-    return spell_out_numbers(fixes.say(text))
+    """Full text to speak for a cleaned chapter: Book title if it starts one, chapter title, then the body.
+
+    A pause (SCENE_BREAK) follows each title. Stretched sound effects are shortened
+    ('Whoooosh' -> 'Whoosh') because voices drag them out awkwardly.
+    """
+    titles = [spoken_title(chapter.section)] if announce_section and chapter.section else []
+    titles.append(spoken_title(chapter.title))
+    opening = [part for title in titles for part in (title, SCENE_BREAK)]
+    text = "\n\n".join([*opening, *chapter.paragraphs])
+    return spell_out_numbers(STRETCHED.sub(r"\1\1", fixes.say(text)))
+
+
+def plan_speech(text, chunk_chars=CHUNK_CHARS):
+    """Turn speech text into [str to speak | int milliseconds of silence], in order."""
+    plan = []
+    for block in text.split(f"\n\n{SCENE_BREAK}\n\n"):
+        block = block.replace(SCENE_BREAK, "").strip()
+        if not block:
+            continue
+        if plan:
+            plan.append(SCENE_PAUSE_MS)
+        for i, chunk in enumerate(chunk_text(block, min(chunk_chars, MAX_CHARS))):
+            if i:
+                plan.append(PARAGRAPH_PAUSE_MS)
+            plan.append(chunk)
+    return plan
 
 
 def split_long(piece, pattern, limit):

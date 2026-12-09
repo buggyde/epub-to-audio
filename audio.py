@@ -53,14 +53,38 @@ def write_concat_list(paths, list_path):
     list_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
-def encode_chapter(wav_parts, out_path, bitrate):
-    """Join a chapter's WAV chunks into one AAC .m4a; written atomically so resume is safe."""
-    list_path = out_path.with_suffix(".txt")
+SAMPLE_RATE = 24000
+LOUDNESS = "loudnorm=I=-18:TP=-1.5:LRA=11"   # steady, audiobook-level volume
+# Trim silence the model leaves at each end of a chunk, keeping 80 ms so words aren't clipped
+# (peak detection: ffmpeg 6.1's default rms mode removes everything at the start)
+_TRIM_START = "silenceremove=start_periods=1:start_threshold=-45dB:start_silence=0.08:detection=peak"
+TRIM_ENDS = f"{_TRIM_START},areverse,{_TRIM_START},areverse"
+
+
+def encode_chapter(plan, out_path, bitrate):
+    """Encode a plan of [WAV path | silence in ms] into one AAC .m4a.
+
+    Each speech chunk has its edge silence trimmed, exact pauses are inserted
+    between them, and the whole chapter is loudness-normalised. Written
+    atomically so an interrupted run can resume safely.
+    """
     tmp = out_path.with_name(out_path.stem + ".tmp.m4a")
-    write_concat_list(wav_parts, list_path)
-    run_ffmpeg("-f", "concat", "-safe", "0", "-i", str(list_path), "-c:a", "aac", "-b:a", bitrate, str(tmp))
+    inputs, filters, labels = [], [], []
+    fmt = f"aformat=sample_fmts=fltp:sample_rates={SAMPLE_RATE}:channel_layouts=mono"
+    for i, item in enumerate(plan):
+        if isinstance(item, int):
+            filters.append(f"anullsrc=r={SAMPLE_RATE}:cl=mono,atrim=duration={item / 1000},{fmt}[a{i}]")
+        else:
+            inputs += ["-i", str(item)]
+            filters.append(f"[{len(inputs) // 2 - 1}:a]aresample={SAMPLE_RATE},{fmt},{TRIM_ENDS}[a{i}]")
+        labels.append(f"[a{i}]")
+    filters.append(f"{''.join(labels)}concat=n={len(labels)}:v=0:a=1,{LOUDNESS},aresample={SAMPLE_RATE}[out]")
+    script = out_path.with_suffix(".filter.txt")
+    script.write_text(";\n".join(filters), encoding="utf-8")   # long chapters overflow a command line
+    run_ffmpeg(*inputs, "-filter_complex_script", str(script), "-map", "[out]",
+               "-c:a", "aac", "-b:a", bitrate, str(tmp))
     tmp.replace(out_path)
-    list_path.unlink()
+    script.unlink()
 
 
 def duration_ms(path):

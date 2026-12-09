@@ -153,21 +153,33 @@ def part_path(out_dir, stem, part, part_count, first, last, part_first, part_las
     return out_dir / f"{name}.m4b"
 
 
+PIPELINE_VERSION = "2"   # bump when audio processing changes, so cached chapters are re-made
+
+
+def speak(client, model, voice, text, out, work_dir, chunk_chars, bitrate):
+    """Speak `text` into the .m4a `out`: synthesize each chunk, then trim, pause and normalise."""
+    plan = []
+    for item in textprep.plan_speech(text, chunk_chars):
+        if isinstance(item, str):
+            wav = work_dir / f"chunk-{audio.text_digest(model, voice, item)}.wav"
+            audio.synthesize(client, model, voice, item, wav)
+            item = wav
+        plan.append(item)
+    audio.encode_chapter(plan, out, bitrate)
+    for item in plan:
+        if not isinstance(item, int):
+            item.unlink(missing_ok=True)
+
+
 def speak_chapter(client, args, number, text, work_dir):
     """Return the chapter's .m4a, generating it unless an up-to-date one exists."""
-    out = work_dir / f"ch{number:05d}-{audio.text_digest(args.model, args.voice, args.bitrate, text)}.m4a"
+    digest = audio.text_digest(PIPELINE_VERSION, args.model, args.voice, args.bitrate, str(args.chunk_chars), text)
+    out = work_dir / f"ch{number:05d}-{digest}.m4a"
     if out.exists():
         return out
     for stale in work_dir.glob(f"ch{number:05d}-*.m4a"):
-        stale.unlink()  # text, voice or model changed since this was made
-    wavs = []
-    for chunk in textprep.chunk_text(text):
-        wav = work_dir / f"chunk-{audio.text_digest(args.model, args.voice, chunk)}.wav"
-        audio.synthesize(client, args.model, args.voice, chunk, wav)
-        wavs.append(wav)
-    audio.encode_chapter(wavs, out, args.bitrate)
-    for wav in wavs:
-        wav.unlink(missing_ok=True)
+        stale.unlink()  # text, voice, model or settings changed since this was made
+    speak(client, args.model, args.voice, text, out, work_dir, args.chunk_chars, args.bitrate)
     return out
 
 
@@ -176,10 +188,51 @@ def format_duration(seconds):
     return f"{h}h {m:02d}m" if h else f"{m}m"
 
 
-def cmd_convert(args):
+def require_ffmpeg():
     for tool in ("ffmpeg", "ffprobe"):
         if not shutil.which(tool):
             sys.exit(f"{tool} not found - install it with: sudo apt install ffmpeg")
+
+
+def opening_passage(text, chars):
+    """The first paragraphs of `text` adding up to about `chars` characters."""
+    kept, total = [], 0
+    for paragraph in text.split("\n\n"):
+        if total >= chars:
+            break
+        kept.append(paragraph)
+        total += len(paragraph)
+    return "\n\n".join(kept)
+
+
+def cmd_sample(args):
+    require_ffmpeg()
+    _, title, _, chapters, _ = load_book(args.epub)
+    fixes = load_or_create_fixes(fixes_path_for(args), title, chapters)
+    chapters, _ = textprep.skip_chapters(chapters, fixes)
+    if not 1 <= args.chapter <= len(chapters):
+        sys.exit(f"--chapter must be within 1-{len(chapters)}")
+    chapter = chapters[args.chapter - 1]
+    announce = textprep.section_starts(chapters)[args.chapter - 1]
+    text = opening_passage(textprep.speech_text(textprep.clean_chapter(chapter, fixes.drops), fixes, announce), args.chars)
+
+    out_dir = args.out_dir or args.epub.parent
+    work_dir = out_dir / f"{args.epub.stem}.work"
+    work_dir.mkdir(parents=True, exist_ok=True)
+    client = audio.ollama_client(args.host)
+    print(f"Sample from '{textprep.full_title(chapter)}' ({len(text):,} characters)")
+    for voice in [v.strip() for v in args.voices.split(",") if v.strip()]:
+        out = out_dir / f"{args.epub.stem} - sample - {voice}.m4a"
+        started = time.monotonic()
+        speak(client, args.model, voice, text, out, work_dir, args.chunk_chars, args.bitrate)
+        took = time.monotonic() - started
+        print(f"  {voice}: {out.name}  ({audio.duration_ms(out) / 1000:.0f}s of audio in {took:.0f}s)")
+    if not any(work_dir.iterdir()):
+        work_dir.rmdir()
+
+
+def cmd_convert(args):
+    require_ffmpeg()
     if args.per_file < 1:
         sys.exit("--per-file must be at least 1")
 
@@ -256,20 +309,34 @@ def parse_args():
     check = sub.add_parser("check", help="report problems and write the fixes and cleaned-text files")
     add_common(check)
 
+    def add_speech(p):
+        p.add_argument("--model", default="phonon")
+        p.add_argument("--host", default=os.environ.get("OLLAMA_HOST", "http://localhost:11434"))
+        p.add_argument("--bitrate", default="64k")
+        p.add_argument("--chunk-chars", type=int, default=textprep.CHUNK_CHARS,
+                       help=f"characters per speech request (default {textprep.CHUNK_CHARS}, max {textprep.MAX_CHARS})")
+        p.add_argument("--out-dir", type=Path, help="where to write audio (default: next to the EPUB)")
+
     convert = sub.add_parser("convert", help="speak the book into .m4b files")
     add_common(convert)
+    add_speech(convert)
+    convert.add_argument("--voice", default="Freya", help="phonon voices: Freya, Harper, Sterling, Toby")
     convert.add_argument("--chapters", help="only these chapters, e.g. 1-3 for a test (numbers as in the check report)")
     convert.add_argument("--per-file", type=int, default=100, help="chapters per .m4b file (default 100)")
-    convert.add_argument("--model", default="phonon")
-    convert.add_argument("--voice", default="Freya", help="phonon voices: Freya, Harper, Sterling, Toby")
-    convert.add_argument("--host", default=os.environ.get("OLLAMA_HOST", "http://localhost:11434"))
-    convert.add_argument("--bitrate", default="64k")
     convert.add_argument("--title", help="book title (default: from the EPUB)")
     convert.add_argument("--author", help="author (default: from the EPUB)")
-    convert.add_argument("--out-dir", type=Path, help="where to write the .m4b files (default: next to the EPUB)")
     convert.add_argument("--keep-work", action="store_true", help="keep per-chapter audio after each part is built")
 
+    sample = sub.add_parser("sample", help="speak the same short passage in each voice, to compare them")
+    add_common(sample)
+    add_speech(sample)
+    sample.add_argument("--voices", default="Freya,Harper,Sterling,Toby", help="comma-separated voices to try")
+    sample.add_argument("--chapter", type=int, default=1, help="chapter to take the passage from (default 1)")
+    sample.add_argument("--chars", type=int, default=1500, help="approximate passage length (default 1500)")
+
     args = parser.parse_args()
+    if getattr(args, "chunk_chars", 1) < 200:
+        sys.exit("--chunk-chars must be at least 200")
     if args.epub.suffix.lower() != ".epub" or not args.epub.is_file():
         sys.exit(f"Not an EPUB file: {args.epub}")
     return args
@@ -277,7 +344,7 @@ def parse_args():
 
 def main():
     args = parse_args()
-    cmd_check(args) if args.command == "check" else cmd_convert(args)
+    {"check": cmd_check, "convert": cmd_convert, "sample": cmd_sample}[args.command](args)
 
 
 if __name__ == "__main__":

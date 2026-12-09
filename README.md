@@ -18,10 +18,13 @@ ollama pull phonon        # skip if already installed
 # 1. Check: writes a report, the cleaned text, and an editable fixes file next to the EPUB
 python3 epub2audiobook.py check "Martial World.epub"
 
-# 2. Listen to a short test and adjust names in "Martial World.fixes.txt"
-python3 epub2audiobook.py convert "Martial World.epub" --chapters 1-3 --author "Er Gen"
+# 2. Pick a voice: the same passage in Freya, Harper, Sterling and Toby, next to the EPUB
+python3 epub2audiobook.py sample "Martial World.epub"
 
-# 3. Convert the whole book (100 chapters per file; re-run to resume)
+# 3. Listen to a short test and adjust names in "Martial World.fixes.txt"
+python3 epub2audiobook.py convert "Martial World.epub" --chapters 1-3 --voice Harper --author "Er Gen"
+
+# 4. Convert the whole book (100 chapters per file; re-run to resume)
 python3 epub2audiobook.py convert "Martial World.epub" --author "Er Gen"
 ```
 
@@ -65,7 +68,22 @@ Podao =                # leave a word out
 Delete the file and run `check` again to regenerate suggestions. Changing it after a partial
 convert only re-speaks chapters whose text changed.
 
+## How the audio is made to sound natural
+
+- **Pauses**: 1.5 s after chapter and Book titles and at scene breaks, 0.45 s between chunks
+- **Short requests**: about 1,200 characters each, always ending at a paragraph, so the
+  delivery stays steady (change with `--chunk-chars`)
+- **Clean joins**: silence the model leaves at the start and end of each chunk is trimmed
+- **Even volume**: each chapter is normalised to -18 LUFS, a comfortable audiobook level
+- **Sound effects**: stretched words are shortened ("Whoooosh" becomes "Whoosh")
+
+`sample` prints how many seconds of audio each voice made and how long it took, which tells
+you how long a whole book will take on your machine.
+
 ## Options
 
-`--voice Freya|Harper|Sterling|Toby`, `--model`, `--per-file N`, `--chapters 1-50`,
-`--title`, `--author`, `--out-dir`, `--host` (defaults to `$OLLAMA_HOST`), `--bitrate 64k`.
+`convert`: `--voice Freya|Harper|Sterling|Toby`, `--per-file N`, `--chapters 1-50`, `--title`,
+`--author`, `--keep-work`.
+`sample`: `--voices Freya,Toby`, `--chapter N`, `--chars 1500`.
+Both: `--model`, `--host` (defaults to `$OLLAMA_HOST`), `--bitrate 64k`, `--chunk-chars 1200`,
+`--out-dir`.
