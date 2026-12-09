@@ -348,7 +348,7 @@ def keep_voices(client, models, cast, cast_file, lines, narrator_voice):
 def cmd_pronounce(args):
     _, title, author, chapters, _, fixes, profile = prepare(args)
     cleaned = [textprep.clean_chapter(c, profile, fixes.drops) for c in chapters]
-    names = pronounce.candidates(cleaned, fixes)
+    names = pronounce.candidates(cleaned, fixes, profile)
     if not names:
         print("No names to ask about (all covered by the fixes file).")
         return

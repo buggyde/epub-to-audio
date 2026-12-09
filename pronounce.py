@@ -8,6 +8,8 @@ fixes file as ordinary 'Name = Say-as' lines, marked so the owner can check them
 import re
 from collections import Counter
 
+from wordfreq import zipf_frequency
+
 import pinyin
 import script
 
@@ -34,19 +36,33 @@ RESPELLING = re.compile(r"^[A-Z]?[a-z][a-z' -]{0,39}$")   # no capitals after th
 
 
 POSSESSIVE = re.compile(r"['’]s$")
+ENGLISH_ZIPF = 2.5       # rarer English words (Elysium 2.7, Leviathan 3.1) the voice already knows
+COMPOUND_PART_ZIPF = 3.0  # both halves of a made-up compound are English words (High + dragon)
 
 
-def candidates(chapters, fixes):
-    """[(name, count)] most frequent first, leaving out names the fixes file already covers.
+def is_english(word):
+    """A word an English voice already says right: a real English word, or two joined (Highdragon)."""
+    lower = word.lower()
+    if zipf_frequency(lower, "en") >= ENGLISH_ZIPF:
+        return True
+    return any(zipf_frequency(lower[:i], "en") >= COMPOUND_PART_ZIPF
+               and zipf_frequency(lower[i:], "en") >= COMPOUND_PART_ZIPF
+               for i in range(3, len(lower) - 2))
 
-    Possessives count towards their name ("Ning’s" is Ning), since a respelling of the name
-    covers both.
+
+def candidates(chapters, fixes, profile):
+    """[(name, count)] most frequent first, worth asking the LLM about.
+
+    Leaves out names the fixes file already covers, English words and compounds, and, when
+    the profile respells Chinese names, pinyin names: pinyin.py decides those (it deliberately
+    leaves easy ones like Feng alone). Possessives count towards their name ("Ning’s" is Ning).
     """
     names = Counter()
     for word, count in pinyin.capitalised_names(chapters, 1, WORD).items():
         names[POSSESSIVE.sub("", word)] += count
     return [(name, count) for name, count in names.most_common()
-            if count >= MIN_COUNT and name not in fixes.say_as][:MAX_NAMES]
+            if count >= MIN_COUNT and name not in fixes.say_as and not is_english(name)
+            and not (profile.pinyin_names and pinyin.segment_pinyin(name.lower()))][:MAX_NAMES]
 
 
 def valid_respelling(name, said):

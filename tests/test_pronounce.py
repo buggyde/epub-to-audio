@@ -7,6 +7,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import profiles                      # noqa: E402
 import pronounce                     # noqa: E402
 import textprep                      # noqa: E402
 from test_script import FakeClient   # noqa: E402
@@ -14,10 +15,12 @@ from test_script import FakeClient   # noqa: E402
 
 class PronounceTests(unittest.TestCase):
     def test_candidates_skip_fixed_and_common_words(self):
-        text = "Fëanor spoke. Fëanor’s son left. Fëanor wept. Xiao came, Xiao went, Xiao slept. The The The."
+        text = ("Fëanor spoke. Fëanor’s son left. Fëanor wept. Xiao came, Xiao went, Xiao slept. The The The. "
+                "Elysium, Elysium, Elysium. Highdragon, Highdragon, Highdragon. Feng, Feng, Feng.")
         chapters = [textprep.Chapter("One", [text])]
-        names = pronounce.candidates(chapters, textprep.Fixes(say_as={"Xiao": "Shyow"}))
-        self.assertEqual(names, [("Fëanor", 3)])
+        fixes = textprep.Fixes(say_as={"Xiao": "Shyow"})
+        self.assertEqual(pronounce.candidates(chapters, fixes, profiles.PROFILES["chinese"]), [("Fëanor", 3)])
+        self.assertEqual(pronounce.candidates(chapters, fixes, profiles.PROFILES["general"]), [("Fëanor", 3)])
 
     def test_bad_respellings_dropped(self):
         self.assertTrue(pronounce.valid_respelling("Fëanor", "Fay-ah-nor"))
