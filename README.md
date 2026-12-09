@@ -57,6 +57,10 @@ evidence. Change that line (or pass `--profile`) if it guessed wrong.
 | Other brackets: `Ning's [Starseizing Hand]` | Desolate Era | words kept, brackets dropped |
 | Links, adverts and web leftovers (Patreon, "(click here for the soundtrack)", `[collapse]`) | I Shall Seal the Heavens | removed |
 | Word-for-word repeated chapter | Martial World (ch 752) | skipped |
+| Each chapter split into a heading-only page plus a text page | The Silmarillion | title carried to the text page (not flagged empty) |
+| Chapter name on the line after a bare "Chapter 1" | The Silmarillion, Warlock of the Magus World | merged: "Chapter 1: Of the Beginning of Days" |
+| Back-of-book index ("Hollin See Eregion. 354") | The Silmarillion | skipped |
+| Broken characters: `F?anor` where the EPUB lost "Fëanor" | The Silmarillion | accented spelling guessed into the fixes file for you to check; otherwise the `?` is dropped |
 | Blank chapter page | Desolate Era (after Book 25 ch 29) | flagged in the report |
 | Missing or repeated chapter numbers | Martial World (415) | flagged in the report |
 | Book sections, numbering restarting per Book | Coiling Dragon | "Book 10, Chapter 1"; "Book ten" announced once |
@@ -87,7 +91,8 @@ Chinese names an English voice mangles get respellings in the fixes file (Xiao b
 Xingxuan becomes Shing-shwen). Western-style names that happen to look like pinyin (Monica,
 Cena) and common English words are left alone.
 
-Everything removed is listed in the check report.
+Everything removed is listed in the check report. Chapter marks in the audiobook use the cleaned-up
+titles, with fixes-file spellings applied.
 
 ## The fixes file
 

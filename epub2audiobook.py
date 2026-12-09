@@ -53,8 +53,12 @@ def load_or_create_fixes(path, title, chapters, forced_profile=None):
         profile = profiles.PROFILES[name]
         suggestions = (pinyin.suggest_pronunciations([textprep.clean_chapter(c, profile) for c in chapters])
                        if profile.pinyin_names else [])
-        textprep.write_fixes_file(path, title, name, reason, list(profiles.PROFILES), suggestions)
-        print(f"Wrote {path.name}: profile '{name}' ({reason}), {len(suggestions)} name respellings.")
+        broken = [(word, textprep.guess_spelling(word), count)
+                  for word, count in textprep.broken_words(chapters).most_common()]
+        textprep.write_fixes_file(path, title, name, reason, list(profiles.PROFILES), suggestions, broken)
+        guessed = sum(1 for _, guess, _ in broken if guess)
+        print(f"Wrote {path.name}: profile '{name}' ({reason}), {len(suggestions)} name respellings"
+              + (f", {len(broken)} broken words ({guessed} guessed)" if broken else "") + ".")
     try:
         return textprep.load_fixes(path)
     except ValueError as err:
@@ -130,8 +134,13 @@ def report_lines(title, author, chapters, cleaned, texts, skipped, fixes, fixes_
     odd = textprep.unusual_characters(cleaned)
     shortest = sorted(cleaned, key=lambda c: sum(map(len, c.paragraphs)))[:5]
     empty = [why.split(": ", 1)[1] for _, why in skipped if why.startswith(textprep.EMPTY_CHAPTER)]
+    broken = textprep.broken_words(chapters)
+    unfixed = {w: n for w, n in broken.items() if w not in fixes.say_as}
     lines += ["PROBLEMS TO LOOK AT",
               f"  Empty chapters (text missing from the EPUB): {'; '.join(empty) or 'none'}",
+              f"  Broken characters ('?' for a lost letter): "
+              + (f"{sum(broken.values()):,} in {len(broken)} words, {len(unfixed)} words still unfixed"
+                 f" - see the fixes file" if broken else "none"),
               f"  Missing chapter numbers: {', '.join(map(str, missing[:50])) or 'none'}",
               f"  Chapter numbers used twice: {', '.join(repeated[:50]) or 'none'}"]
     lines += [f"  Odd characters in '{t}': ...{s}..." for t, s in odd[:20]] or ["  Odd characters: none"]
@@ -273,8 +282,8 @@ def cmd_convert(args):
         cover.write_bytes(image[1])
 
     starts = textprep.section_starts(chapters)
-    texts = {n: textprep.speech_text(textprep.clean_chapter(chapters[n - 1], profile, fixes.drops), fixes, starts[n - 1])
-             for n in range(first, last + 1)}
+    cleaned = {n: textprep.clean_chapter(chapters[n - 1], profile, fixes.drops) for n in range(first, last + 1)}
+    texts = {n: textprep.speech_text(cleaned[n], fixes, starts[n - 1]) for n in cleaned}
     part_count = -(-len(chapters) // args.per_file)
     client = audio.ollama_client(args.host)
     print(f"{title} by {author}: chapters {first}-{last} of {len(chapters)}, "
@@ -293,7 +302,7 @@ def cmd_convert(args):
 
         files, marks = [], []
         for number in range(lo, hi + 1):
-            chapter_title = textprep.full_title(chapters[number - 1])
+            chapter_title = fixes.say(textprep.full_title(cleaned[number]))   # cleaned: fuller titles, names fixed
             print(f"  [{number}/{len(chapters)}] {chapter_title[:60]}", flush=True)
             t0 = time.monotonic()
             files.append(speak_chapter(client, args, number, texts[number], work_dir))

@@ -9,6 +9,7 @@ import warnings
 from collections import Counter
 from dataclasses import dataclass, field
 from decimal import Decimal
+from itertools import product
 from pathlib import Path
 
 import ebooklib
@@ -97,10 +98,30 @@ def looks_like_contents(paragraphs):
     return entries / len(paragraphs) >= 0.6
 
 
+def looks_like_index(paragraphs):
+    """True for a back-of-book index: mostly short entries ending in page numbers ('Isil Quenya name
+    of the Moon. 114-5') or cross-referencing ('Grey-elves See Sindar.')."""
+    if len(paragraphs) < 30:
+        return False
+    entries = sum(1 for p in paragraphs if len(p) < 200
+                  and re.search(r"\d+(\s*[-–]\s*\d+)?\s*$|\bSee (also )?[A-Z(]", p))
+    return entries / len(paragraphs) >= 0.5
+
+
 def read_chapters(book):
-    """Return (chapters, skipped) in reading order; skipped is [(file name, reason)]."""
+    """Return (chapters, skipped) in reading order; skipped is [(file name, reason)].
+
+    A contents entry often points at a heading-only page with the text on the next,
+    untitled page (Calibre splits chapters this way). Its title then carries over to
+    that page; it is only reported empty if the next page has a title of its own.
+    """
     titles = collect_toc_titles(book.toc, {})
-    chapters, skipped = [], []
+    chapters, skipped, waiting = [], [], None   # waiting: (file, title, section) of a heading-only page
+
+    def report_empty(page):
+        name, title, section = page
+        skipped.append((name, f"{EMPTY_CHAPTER}: {', '.join(filter(None, [section, title]))}"))
+
     for idref, _ in book.spine:
         item = book.get_item_with_id(idref)
         if item is None or item.get_type() != ebooklib.ITEM_DOCUMENT:
@@ -114,19 +135,32 @@ def read_chapters(book):
             section, title = split_section_prefix(title)
         if sum(map(len, paragraphs)) < MIN_CHAPTER_CHARS:
             number = TITLE_NUMBER.match(title)
-            if number and number["kind"].lower().startswith("ch"):   # a real chapter whose text is missing
-                skipped.append((name, f"{EMPTY_CHAPTER}: {', '.join(filter(None, [section, title]))}"))
-            elif not paragraphs and chapters:                    # untitled blank page mid-book
+            if number and number["kind"].lower().startswith("ch"):   # a chapter page with no text (yet)
+                if waiting:
+                    report_empty(waiting)
+                waiting = (name, title, section)
+            elif not paragraphs and chapters:                       # untitled blank page mid-book
                 skipped.append((name, f"{EMPTY_CHAPTER}: blank page after '{full_title(chapters[-1])}'"))
             else:
                 skipped.append((name, "almost no text"))
-        elif looks_like_contents(paragraphs):
+            continue
+        if waiting:
+            if toc_title:          # this page has its own title, so the waiting chapter really is empty
+                report_empty(waiting)
+            else:                  # this page is the waiting chapter's text
+                _, title, section = waiting
+            waiting = None
+        if looks_like_contents(paragraphs):
             skipped.append((name, "table of contents"))
+        elif looks_like_index(paragraphs):
+            skipped.append((name, "index"))
         elif is_not_story(title):
             skipped.append((name, f"not part of the story: {title}"))
         else:
             chapters.append(Chapter(title or f"Section {len(chapters) + 1}", paragraphs,
                                     section=" ".join(section.split())))
+    if waiting:
+        report_empty(waiting)
     if chapters and sum(len("".join(c.paragraphs)) for c in chapters) / len(chapters) > REBUILD_AVG_CHARS:
         chapters, front = rebuild_chapters(chapters)   # e.g. a PDF conversion split into files by size
         skipped += front
@@ -441,7 +475,22 @@ def clean_chapter(chapter, profile, extra_drops=()):
             kept.append(text)
     while kept and kept[-1] == SCENE_BREAK:
         kept.pop()
+    if kept and is_chapter_name(title, kept[0]):
+        if TITLE_NUMBER.match(kept[0]):                   # 'Chapter 1307B' + 'Chapter 1307B – Divine Dream Space'
+            removed.append(("repeated title", kept[0]))
+            title = kept.pop(0)
+        else:                                             # 'Chapter 1' + 'Of the Beginning of Days'
+            removed.append(("chapter name moved into the title", kept[0]))
+            title = f"{title}: {kept.pop(0)}"
     return Chapter(title, kept, removed, chapter.section)
+
+
+def is_chapter_name(title, first_line):
+    """True if `title` is a bare number ('Chapter 1') and `first_line` reads like its name."""
+    match = TITLE_NUMBER.match(title)
+    return bool(match and not match["rest"] and first_line != SCENE_BREAK
+                and is_heading_line(first_line) and len(first_line.split()) <= 15
+                and re.match(r"[A-Z]", first_line))
 
 
 # ---------- Making text speakable ----------
@@ -526,7 +575,8 @@ def speech_text(chapter, fixes, announce_section=False):
     opening = [part for title in titles for part in (title, SCENE_BREAK)]
     text = "\n\n".join([*opening, *(calm_shouting(p) for p in chapter.paragraphs)])
     text = re.sub(r"\s*--+\s*", "—", text)          # typewriter dashes: 'But--' -> 'But—', a pause
-    text = re.sub(r"[A-Za-z]+", lambda m: shorten_stretched(m[0]), fixes.say(text))
+    text = BROKEN_CHAR.sub("", fixes.say(text))     # broken letters not fixed in the fixes file: drop the '?'
+    text = re.sub(r"[A-Za-z]+", lambda m: shorten_stretched(m[0]), text)
     return spell_out_numbers(text)
 
 
@@ -584,6 +634,54 @@ def chunk_text(text, limit=MAX_CHARS):
     return chunks
 
 
+# ---------- Broken characters ----------
+
+# A '?' where an accented letter was lost in conversion: 'F?anor', 'Aul? and Yavanna', 'Manw?,'.
+# (A real question mark is followed by a space and a capital, a quote, or the end of the line.)
+BROKEN_CHAR = re.compile(r"(?<=[A-Za-z])\?(?=[A-Za-z]|[,;:’'”)]|\s+[a-z])")
+GUESS_LETTERS = "aeiouáéíóúâêîôûäëïöü"
+GUESS_LANGUAGES = ("en", "fr", "de", "es")
+MIN_GUESS_ZIPF = 1.0
+
+
+def broken_words(chapters):
+    """Counter of words containing a broken-character '?' ('F?anor': 244)."""
+    counts = Counter()
+    for chapter in chapters:
+        for paragraph in chapter.paragraphs:
+            spans = set()
+            for match in BROKEN_CHAR.finditer(paragraph):
+                start, end = match.start(), match.end()
+                while start and (paragraph[start - 1].isalpha() or paragraph[start - 1] in "-?"):
+                    start -= 1
+                while end < len(paragraph) and (paragraph[end].isalpha() or paragraph[end] in "-?"):
+                    end += 1
+                spans.add((start, end))
+            counts.update(paragraph[s:e] for s, e in spans)
+    return counts
+
+
+def guess_spelling(word):
+    """Best accented spelling for a broken word ('F?anor' -> 'Fëanor'), or None if unsure.
+
+    Only accented guesses count: a plain-letter guess usually finds an unrelated
+    common word ('E?l' -> 'Eel' instead of 'Eöl').
+    """
+    if word.count("?") > 2:
+        return None
+    best_score, best = 0.0, None
+    for letters in product(GUESS_LETTERS, repeat=word.count("?")):
+        candidate = word
+        for letter in letters:
+            candidate = candidate.replace("?", letter, 1)
+        if candidate.isascii():
+            continue
+        score = max(zipf_frequency(candidate.lower(), lang) for lang in GUESS_LANGUAGES)
+        if score > best_score:
+            best_score, best = score, candidate
+    return best if best_score >= MIN_GUESS_ZIPF else None
+
+
 # ---------- Fixes file ----------
 
 @dataclass
@@ -595,7 +693,9 @@ class Fixes:
 
     def __post_init__(self):
         names = sorted(self.say_as, key=len, reverse=True)
-        self._pattern = re.compile(r"\b(" + "|".join(map(re.escape, names)) + r")\b") if names else None
+        # whole words; lookarounds rather than \b so names ending in '?' (broken characters) match
+        self._pattern = (re.compile(r"(?<![\w?])(" + "|".join(map(re.escape, names)) + r")(?![\w?])")
+                         if names else None)
 
     def say(self, text):
         """Replace every listed name with how it should be said."""
@@ -642,9 +742,12 @@ def skip_chapters(chapters, fixes):
     return kept, skipped
 
 
-def write_fixes_file(path, book_title, profile_name, reason, profile_names, suggestions):
-    """Write a starter fixes file: the chosen profile plus pronunciation suggestions to review."""
-    width = max((len(name) for name, _, _ in suggestions), default=4)
+def write_fixes_file(path, book_title, profile_name, reason, profile_names, suggestions, broken=()):
+    """Write a starter fixes file: the profile, name respellings and broken-character repairs to review.
+
+    `suggestions` is [(name, respelling, count)]; `broken` is [(word, guess or None, count)].
+    """
+    width = max((len(name) for name, _, _ in [*suggestions, *broken]), default=4)
     lines = [
         f'# Fixes for "{book_title}". Edit, add or delete lines, then run check again.',
         "#",
@@ -661,6 +764,12 @@ def write_fixes_file(path, book_title, profile_name, reason, profile_names, sugg
         lines += ["# Respellings of Chinese names so an English voice gets close. Listen to a test",
                   "# chapter and adjust. The number after # is how often a name appears.", ""]
     lines += [f"{name.ljust(width)} = {said}  # {count}" for name, said, count in suggestions]
+    if broken:
+        lines += ["", "# Broken characters: the EPUB has '?' where a letter was lost. Guesses are marked",
+                  "# (guessed) - check them. For the rest, remove the leading # and type the right",
+                  "# spelling; until then the '?' is simply left out when spoken.", ""]
+        lines += [f"{word.ljust(width)} = {guess}  # {count} (guessed)" if guess
+                  else f"# {word.ljust(width)} =   # {count}" for word, guess, count in broken]
     Path(path).write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
