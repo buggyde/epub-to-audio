@@ -102,6 +102,14 @@ class ScriptTests(unittest.TestCase):
             script.write_cast(path, cast)
             self.assertEqual(script.load_cast(path), cast)
 
+    def test_alias_shares_a_voice(self):
+        cast = {}
+        script.cast_speakers(cast, [{"speaker": "Lord Cui"}, {"speaker": "Lord of Cui Palace"}], "bm_george")
+        cast[script.speaker_key("Lord of Cui Palace")] = ("Lord of Cui Palace", "lord cui")
+        self.assertEqual(script.voice_for(cast, "Lord of Cui Palace"), script.voice_for(cast, "Lord Cui"))
+        cast[script.speaker_key("Lord Cui")] = ("Lord Cui", "Lord of Cui Palace")   # a loop: narrator voice
+        self.assertEqual(script.voice_for(cast, "Lord Cui"), "bm_george")
+
     def test_plan_uses_voices_pauses_and_speech_rules(self):
         _, lines, _ = self.script(FIRST, SECOND)
         cast = {}

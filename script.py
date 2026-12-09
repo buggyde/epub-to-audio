@@ -314,12 +314,27 @@ def cast_speakers(cast, lines, narrator_voice):
     return added
 
 
+def voice_for(cast, speaker):
+    """The voice for `speaker`. A cast entry may name another speaker instead of a voice
+    ('Lord of Cui Palace = Lord Cui'), to give two names for one character the same voice."""
+    narrator = cast[speaker_key(NARRATOR)][1]
+    key, seen = speaker_key(speaker), set()
+    while key in cast and key not in seen:
+        seen.add(key)
+        value = cast[key][1]
+        if speaker_key(value) not in cast:
+            return value
+        key = speaker_key(value)
+    return narrator
+
+
 def write_cast(path, cast):
     """Write the cast file, narrator first, then speakers in the order they were cast."""
     rows = sorted(cast.values(), key=lambda row: row[0] != NARRATOR)
     width = max(len(name) for name, _ in rows)
     text = ["# Voice for each speaker. Edit freely; re-run convert to apply (scripts are kept).",
-            "# Kokoro voices: bm_ bf_ (British), am_ af_ (American); m = male, f = female."]
+            "# Kokoro voices: bm_ bf_ (British), am_ af_ (American); m = male, f = female.",
+            "# Two names for one character: put the other name instead of a voice (Lord of Cui Palace = Lord Cui)."]
     text += [f"{name:<{width}} = {voice}" for name, voice in rows]
     path.write_text("\n".join(text) + "\n", encoding="utf-8")
 
@@ -350,7 +365,7 @@ def plan_script(lines, cast, titles, fixes):
             if plan and isinstance(plan[-1], int):
                 plan[-1] = max(plan[-1], textprep.SCENE_PAUSE_MS)
             continue
-        voice = cast.get(speaker_key(line["speaker"]), (None, narrator))[1]
+        voice = voice_for(cast, line["speaker"])
         text = textprep.speakable(textprep.calm_shouting(line["text"]), fixes)
         if not re.search(r"\w", text):
             continue
