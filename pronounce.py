@@ -40,10 +40,24 @@ ENGLISH_ZIPF = 2.5       # rarer English words (Elysium 2.7, Leviathan 3.1) the 
 COMPOUND_PART_ZIPF = 3.0  # both halves of a made-up compound are English words (High + dragon)
 
 
-def is_english(word):
-    """A word an English voice already says right: a real English word, or two joined (Highdragon)."""
+def singulars(word):
+    """The word and its possible singulars ('Divinities' -> divinity, 'Daos' -> dao), lowercase."""
     lower = word.lower()
-    if zipf_frequency(lower, "en") >= ENGLISH_ZIPF:
+    forms = [lower]
+    if lower.endswith("ies"):
+        forms.append(lower[:-3] + "y")
+    if lower.endswith("es"):
+        forms.append(lower[:-2])
+    if lower.endswith("s") and not lower.endswith("ss"):
+        forms.append(lower[:-1])
+    return forms
+
+
+def is_english(word):
+    """A word an English voice already says right: a real English word (or its plural), or two
+    joined (Highdragon)."""
+    lower = word.lower()
+    if any(zipf_frequency(form, "en") >= ENGLISH_ZIPF for form in singulars(word)):
         return True
     return any(zipf_frequency(lower[:i], "en") >= COMPOUND_PART_ZIPF
                and zipf_frequency(lower[i:], "en") >= COMPOUND_PART_ZIPF
@@ -62,7 +76,7 @@ def candidates(chapters, fixes, profile):
         names[POSSESSIVE.sub("", word)] += count
     return [(name, count) for name, count in names.most_common()
             if count >= MIN_COUNT and name not in fixes.say_as and not is_english(name)
-            and not (profile.pinyin_names and pinyin.segment_pinyin(name.lower()))][:MAX_NAMES]
+            and not (profile.pinyin_names and any(pinyin.segment_pinyin(f) for f in singulars(name)))][:MAX_NAMES]
 
 
 def valid_respelling(name, said):

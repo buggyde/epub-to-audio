@@ -16,7 +16,8 @@ from test_script import FakeClient   # noqa: E402
 class PronounceTests(unittest.TestCase):
     def test_candidates_skip_fixed_and_common_words(self):
         text = ("Fëanor spoke. Fëanor’s son left. Fëanor wept. Xiao came, Xiao went, Xiao slept. The The The. "
-                "Elysium, Elysium, Elysium. Highdragon, Highdragon, Highdragon. Feng, Feng, Feng.")
+                "Elysium, Elysium, Elysium. Highdragon, Highdragon, Highdragon. Feng, Feng, Feng. "
+                "Divinities, Divinities, Divinities. Daos, Daos, Daos.")
         chapters = [textprep.Chapter("One", [text])]
         fixes = textprep.Fixes(say_as={"Xiao": "Shyow"})
         self.assertEqual(pronounce.candidates(chapters, fixes, profiles.PROFILES["chinese"]), [("Fëanor", 3)])
