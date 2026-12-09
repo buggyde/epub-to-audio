@@ -114,7 +114,7 @@ def read_chapters(book):
             section, title = split_section_prefix(title)
         if sum(map(len, paragraphs)) < MIN_CHAPTER_CHARS:
             number = TITLE_NUMBER.match(title)
-            if number and number[1].lower().startswith("ch"):   # a real chapter whose text is missing
+            if number and number["kind"].lower().startswith("ch"):   # a real chapter whose text is missing
                 skipped.append((name, f"{EMPTY_CHAPTER}: {', '.join(filter(None, [section, title]))}"))
             elif not paragraphs and chapters:                    # untitled blank page mid-book
                 skipped.append((name, f"{EMPTY_CHAPTER}: blank page after '{full_title(chapters[-1])}'"))
@@ -246,7 +246,7 @@ def split_section_prefix(title):
 def section_label(section):
     """'Book 1: The Ring' -> 'Book 1'; other section titles are returned unchanged."""
     match = TITLE_NUMBER.match(section)
-    return f"{match[1].rstrip('.').capitalize()} {int(match[2])}" if match else section
+    return f"{match['kind'].rstrip('.').capitalize()} {int(match['num'])}" if match else section
 
 
 def full_title(chapter):
@@ -296,7 +296,7 @@ def cover_image(book):
 
 GENERAL_JUNK = [
     ("link or advert", r"(?i)https?://|www\.|patreon|ko-?fi|discord\.gg|support (the )?translat"
-                       r"|read (the )?(latest|next|more|advanced) chapters?"),
+                       r"|read (the )?(latest|next|more|advanced) chapters?|^\(?click here\b"),
     ("no words (scene break)", r"^[^A-Za-z0-9]+$"),
 ]
 TRANSLATOR_JUNK = [
@@ -333,7 +333,11 @@ BRACKETED = re.compile(r"(\s*)\[([^\[\]]{1,3000})\]")
 NOTE_START = re.compile(r"(?i)^(t/?l|t/?n|e/?n|note|(translator|editor|author)[’']?s? notes?)\b")
 NOTE_HINT = re.compile(r"(?i)=|\bi\.?e\.|\bie\b|\bch\.\s*\d|\blit(\.|erally)|\bmeans?\b")
 SHORT_NOTE_CHARS = 80
-FOOTNOTE = re.compile(r"^(\d+|[a-z]|\*+)$|^\d+[.)]\s")    # markers [1] [a] [*], notes [1. In the classical...]
+# Footnote markers [1] [a] [*]; notes [1. In the classical...] and [1 If you want to re-read...]
+# (one digit then a capitalised sentence: '[108 Swords of...]' and '[14 Hours 23 Minutes...]' are story);
+# leftover web widgets [collapse] [spoiler]
+FOOTNOTE = re.compile(r"^(\d+|[a-z]|\*+)$|^\d+[.)]\s|^[1-9]\s+[A-Z][a-z]*(\s+\S+){3,}"
+                      r"|^(?i:collapse|expand|spoiler|show|hide)(?i: all)?$")
 # 'Redleaf [Hongye]', 'Golden Crow [Sun]' - not 'The [Raindrop Sutra]' or 'Ning’s [Starseizing Hand]'
 AFTER_NAME = re.compile(r"\b(?!(?:The|A|An|His|Her|Its|My|Your|Our|Their|This|That|These|Those)\b)"
                         r"[A-Z][\w’'\-]*(?<![’']s)\s*$")
@@ -442,9 +446,13 @@ def clean_chapter(chapter, profile, extra_drops=()):
 
 # ---------- Making text speakable ----------
 
-# "Chapter 12", "Chapter 2014A", "Chapter 924(B)", "Chapter 314.2" (split chapters carry a suffix)
+# "Chapter 12", "Chapter 2014A", "Chapter 924(B)", "Chapter 314.2" (split chapters carry a suffix),
+# "Chapter 582 and 583" / "Chapter 582-583" (combined chapters; '1 - 3 Heads' with spaces is not a range)
 TITLE_NUMBER = re.compile(
-    r"(?i)^(chapter|ch\.?|volume|vol\.?|book|part)\s*0*(\d+)(\.\d+|\(?[a-z]\)?(?![a-z]))?[\s\-–—:.]*(.*)$")
+    r"(?i)^(?P<kind>chapter|ch\.?|volume|vol\.?|book|part)\s*0*(?P<num>\d+)"
+    r"(?P<suffix>\.\d+|\(?[a-z]\)?(?![a-z]))?"
+    r"(?:(?:\s+(?:and|&|to)\s+|[-–])0*(?P<last>\d+)\b)?"
+    r"[\s\-–—:.]*(?P<rest>.*)$")
 
 
 def number_suffix(raw):
@@ -469,13 +477,15 @@ def spoken_title(title):
     match = TITLE_NUMBER.match(title)
     if not match:
         return title.rstrip(".") + "."
-    kind = "Chapter" if match[1].lower().startswith("ch") else match[1].rstrip(".").capitalize()
+    kind = "Chapter" if match["kind"].lower().startswith("ch") else match["kind"].rstrip(".").capitalize()
     kind = "Volume" if kind == "Vol" else kind
-    suffix = number_suffix(match[3])
+    suffix = number_suffix(match["suffix"])
     if suffix.isdigit():
         suffix = f"part {num2words(int(suffix))}"
-    number = num2words(int(match[2])) + (f" {suffix}" if suffix else "")
-    rest = match[4].strip().rstrip(".")
+    number = num2words(int(match["num"])) + (f" {suffix}" if suffix else "")
+    if match["last"]:
+        kind, number = f"{kind}s", f"{number} and {num2words(int(match['last']))}"
+    rest = match["rest"].strip().rstrip(".")
     return f"{kind} {number}." + (f" {rest}." if rest else "")
 
 
@@ -488,21 +498,36 @@ def spell_out_numbers(text):
     return re.sub(r"\b\d+\b", lambda m: num2words(int(m[0])), text)
 
 
-STRETCHED = re.compile(r"([a-z])\1{2,}")   # 'Whoooosh', 'Ahhhhh' (lowercase only: leaves 'III' alone)
+def shorten_stretched(word):
+    """'Whoooosh' -> 'Whoosh', 'RUUUUUUMMMMBLLLLE' -> 'RUUMBLE': vowel runs to two, consonant runs to one.
+
+    Roman numerals ('III', 'XXX') are left alone.
+    """
+    if re.fullmatch(r"[IVXLCDM]+", word):
+        return word
+    return re.sub(r"([A-Za-z])\1{2,}", lambda m: m[1] * (2 if m[1].lower() in "aeiou" else 1), word)
+
+
+def calm_shouting(paragraph):
+    """A line that is only a shouted sound effect ('BOOM!', 'RUMBLE!!') -> 'Boom!' so it isn't spelled out."""
+    if len(paragraph.split()) <= 4 and re.fullmatch(r"[^a-z]*[A-Z]{3,}[^a-z]*", paragraph):
+        return paragraph.capitalize()
+    return paragraph
 
 
 def speech_text(chapter, fixes, announce_section=False):
     """Full text to speak for a cleaned chapter: Book title if it starts one, chapter title, then the body.
 
-    A pause (SCENE_BREAK) follows each title. Stretched sound effects are shortened
-    ('Whoooosh' -> 'Whoosh') because voices drag them out awkwardly.
+    A pause (SCENE_BREAK) follows each title. Sound effects are tamed: stretched letters
+    shortened and shouted lines put in normal case, since voices drag out or spell them.
     """
     titles = [spoken_title(chapter.section)] if announce_section and chapter.section else []
     titles.append(spoken_title(chapter.title))
     opening = [part for title in titles for part in (title, SCENE_BREAK)]
-    text = "\n\n".join([*opening, *chapter.paragraphs])
+    text = "\n\n".join([*opening, *(calm_shouting(p) for p in chapter.paragraphs)])
     text = re.sub(r"\s*--+\s*", "—", text)          # typewriter dashes: 'But--' -> 'But—', a pause
-    return spell_out_numbers(STRETCHED.sub(r"\1\1", fixes.say(text)))
+    text = re.sub(r"[A-Za-z]+", lambda m: shorten_stretched(m[0]), fixes.say(text))
+    return spell_out_numbers(text)
 
 
 def plan_speech(text, chunk_chars=CHUNK_CHARS):
@@ -646,8 +671,11 @@ def numbering_problems(chapters):
     seen = Counter()
     for chapter in chapters:
         match = TITLE_NUMBER.match(chapter.title)
-        if match and match[1].lower().startswith("ch"):
-            seen[(chapter.section, int(match[2]), number_suffix(match[3]))] += 1
+        if match and match["kind"].lower().startswith("ch"):
+            first = int(match["num"])
+            last = int(match["last"]) if match["last"] and int(match["last"]) > first else first
+            for n in range(first, last + 1):
+                seen[(chapter.section, n, number_suffix(match["suffix"]))] += 1
     missing, repeated = [], []
     for section in dict.fromkeys(s for s, _, _ in seen):
         prefix = f"{section_label(section)} ch " if section else ""

@@ -53,9 +53,9 @@ evidence. Change that line (or pass `--profile`) if it guessed wrong.
 | Reference pages: chronology, glossary, credits, "Terminology of…" | Coiling Dragon, Dune | skipped |
 | Chapter title repeated 2-3 times at the top | Martial World, Coiling Dragon | title spoken once |
 | Scene breaks (`…`, `…..`, `***`) | all three | 1.5 s pause |
-| Footnote markers `[1]` and footnotes `[1. …]`, some with web links | Desolate Era | removed, sentence kept |
+| Footnote markers `[1]` and footnotes `[1. …]`, `[1 If you want…]`, some with web links | Desolate Era, I Shall Seal the Heavens | removed, sentence kept |
 | Other brackets: `Ning's [Starseizing Hand]` | Desolate Era | words kept, brackets dropped |
-| Links and adverts (Patreon, "read the latest chapters at…") | - | removed |
+| Links, adverts and web leftovers (Patreon, "(click here for the soundtrack)", `[collapse]`) | I Shall Seal the Heavens | removed |
 | Word-for-word repeated chapter | Martial World (ch 752) | skipped |
 | Blank chapter page | Desolate Era (after Book 25 ch 29) | flagged in the report |
 | Missing or repeated chapter numbers | Martial World (415) | flagged in the report |
@@ -67,7 +67,9 @@ evidence. Change that line (or pass `--profile`) if it guessed wrong.
 | Paragraphs broken mid-sentence, titles broken mid-word ("Marvel Blue Cit" + "y") | Dune, Martial World | rejoined; the fuller title is used |
 | Typewriter dashes `--` | Dune | proper dash, so the voice pauses |
 | Placeholder title in the EPUB ("book_15: 0-1199") | Warlock of the Magus World | file name used instead |
-| Numbers and stretched sound effects ("Whoooosh") | all | spelled out, shortened |
+| Combined chapters "Chapter 582 and 583" | I Shall Seal the Heavens | spoken as "Chapters … and …", counted as both |
+| Sound effects: "Whoooosh", "RUUUUUUMMMMBLLLLE!", "BOOM!" | I Shall Seal the Heavens | shortened, shouted lines put in normal case |
+| Numbers | all | spelled out |
 
 ### Translated-novel rules (`translated` and `chinese`)
 
