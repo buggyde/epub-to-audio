@@ -118,25 +118,26 @@ def say_word(syllables):
     return "-".join(say_syllable(s) for s in syllables).capitalize()
 
 
-def suggest_pronunciations(chapters, min_count=2):
-    """Return [(name, respelling, count)] for capitalised pinyin words an English voice would misread.
-
-    A word counts as a name only if it never appears in lowercase and isn't a
-    common English word, which keeps 'Can', 'She' or 'Chinese' out.
-    """
+def capitalised_names(chapters, min_count=2, word_pattern=r"[A-Za-z]+"):
+    """Counter of words that look like names: always capitalised, used at least `min_count`
+    times, and not common English words, which keeps 'Can', 'She' or 'Chinese' out."""
     capitalised, lowercase = Counter(), set()
     for chapter in chapters:
         for paragraph in chapter.paragraphs:
-            for word in re.findall(r"[A-Za-z]+", paragraph):
+            for word in re.findall(word_pattern, paragraph):
                 if word[0].isupper() and word[1:].islower():
                     capitalised[word] += 1
                 elif word.islower():
                     lowercase.add(word)
+    return Counter({word: count for word, count in capitalised.items()
+                    if count >= min_count and len(word) >= 2 and word.lower() not in lowercase
+                    and zipf_frequency(word.lower(), "en") < ENGLISH_WORD_ZIPF})
+
+
+def suggest_pronunciations(chapters, min_count=2):
+    """Return [(name, respelling, count)] for capitalised pinyin words an English voice would misread."""
     suggestions = []
-    for word, count in capitalised.items():
-        if (count < min_count or len(word) < 2 or word.lower() in lowercase
-                or zipf_frequency(word.lower(), "en") >= ENGLISH_WORD_ZIPF):
-            continue
+    for word, count in capitalised_names(chapters, min_count).items():
         syllables = segment_pinyin(word.lower())
         if syllables and is_tricky(syllables) and not RARE_IN_NAMES.intersection(syllables):
             suggestions.append((word, say_word(syllables), count))

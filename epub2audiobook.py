@@ -5,6 +5,7 @@
              <book>.fixes.txt    rule profile, pronunciations and skip rules you can edit
              <book>.check.txt    report of problems found and text removed
              <book>.cleaned.txt  exactly what will be read aloud
+  pronounce (optional) an LLM suggests respellings for unusual names, added to the fixes file
   script   (optional) an LLM splits each chapter into narration and dialogue lines with
            speakers, written to <book>.scripts/ and <book>.cast.txt (speaker = voice), both editable
   convert  speaks the book (with --script: one voice per speaker) and writes the audiobook in parts (default 100 chapters
@@ -25,6 +26,7 @@ from ebooklib import epub
 import audio
 import pinyin
 import profiles
+import pronounce
 import script
 import textprep
 
@@ -333,6 +335,26 @@ def keep_voices(client, models, cast, cast_file, lines, narrator_voice):
     return rows
 
 
+def cmd_pronounce(args):
+    _, title, author, chapters, _, fixes, profile = prepare(args)
+    cleaned = [textprep.clean_chapter(c, profile, fixes.drops) for c in chapters]
+    names = pronounce.candidates(cleaned, fixes)
+    if not names:
+        print("No names to ask about (all covered by the fixes file).")
+        return
+    print(f"Asking {', '.join(llm_models(args))} about {len(names)} names ...")
+    client = script.llm_client(args.llm_url, args.llm_key_file)
+    said = pronounce.ask_respellings(client, llm_models(args), title, author, [name for name, _ in names])
+    rows = [(name, said[name], count) for name, count in names if name in said]
+    path = fixes_path_for(args)
+    pronounce.append_suggestions(path, rows, args.llm_model)
+    print(f"Added {len(rows)} respellings to {path.name}" + (":" if rows else "."))
+    for name, respelling, count in rows[:15]:
+        print(f"  {name} = {respelling}  ({count}x)")
+    if len(rows) > 15:
+        print(f"  ... and {len(rows) - 15} more")
+
+
 def cmd_script(args):
     _, _, _, chapters, _, fixes, profile = prepare(args)
     first, last = parse_range(args.chapters, len(chapters)) if args.chapters else (1, len(chapters))
@@ -543,6 +565,11 @@ def parse_args():
     scr.add_argument("--voice", help="narrator's voice for a new cast file (default: bm_george)")
     scr.add_argument("--chapters", help="only these chapters, e.g. 1-3")
 
+    pron = sub.add_parser("pronounce", help="ask an LLM for respellings of unusual names; adds them "
+                                            "to the fixes file for you to check")
+    add_common(pron)
+    add_llm(pron)
+
     sample = sub.add_parser("sample", help="speak the same short passage in each voice, to compare them")
     add_common(sample)
     add_speech(sample)
@@ -563,7 +590,8 @@ def parse_args():
 
 def main():
     args = parse_args()
-    {"check": cmd_check, "convert": cmd_convert, "sample": cmd_sample, "script": cmd_script}[args.command](args)
+    {"check": cmd_check, "convert": cmd_convert, "sample": cmd_sample, "script": cmd_script,
+     "pronounce": cmd_pronounce}[args.command](args)
 
 
 if __name__ == "__main__":
