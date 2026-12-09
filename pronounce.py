@@ -6,6 +6,7 @@ writes (and anything the owner typed) are left alone. Suggestions are appended t
 fixes file as ordinary 'Name = Say-as' lines, marked so the owner can check them by ear.
 """
 import re
+from collections import Counter
 
 import pinyin
 import script
@@ -32,11 +33,20 @@ Names:
 RESPELLING = re.compile(r"^[A-Z]?[a-z][a-z' -]{0,39}$")   # no capitals after the first: they get spelled out
 
 
+POSSESSIVE = re.compile(r"['’]s$")
+
+
 def candidates(chapters, fixes):
-    """[(name, count)] most frequent first, leaving out names the fixes file already covers."""
-    names = pinyin.capitalised_names(chapters, MIN_COUNT, WORD)
+    """[(name, count)] most frequent first, leaving out names the fixes file already covers.
+
+    Possessives count towards their name ("Ning’s" is Ning), since a respelling of the name
+    covers both.
+    """
+    names = Counter()
+    for word, count in pinyin.capitalised_names(chapters, 1, WORD).items():
+        names[POSSESSIVE.sub("", word)] += count
     return [(name, count) for name, count in names.most_common()
-            if name not in fixes.say_as][:MAX_NAMES]
+            if count >= MIN_COUNT and name not in fixes.say_as][:MAX_NAMES]
 
 
 def valid_respelling(name, said):
