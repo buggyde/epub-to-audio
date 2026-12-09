@@ -53,10 +53,24 @@ OmniRoute key: `/home/buggyde/Projects/Side/sendsalot-audio/.omniroute-key`, pas
 - No EPUBs are on the laptop; they are on Google Drive (buggyde). Plan was to send short text
   excerpts of three books and build small EPUBs locally for `sample`.
 
+**Speed, pacing, voices, names (23:25)**, all on `staging`, 23 offline tests pass:
+- Parallel Kokoro (`audio.KokoroPool`, 3 processes x 3 threads; benchmark
+  `samples/bench_kokoro.py`, noisy because the laptop was busy: 1x12 threads 1.4x real-time,
+  2x4 2.1x, 3x3 2.4x, 4x2 1.1x, 6x2 1.3x).
+- Sentence-by-sentence pacing for both paths, Kokoro speed 0.95 by default.
+- Cast file append-only, LLM alias check for new names, `series.cast.txt` / `--cast`.
+- `pronounce` command: on the demo it added `Ji = Jee`, `Devas = Dee-vas` (Sanskrit is closer
+  to "Day-vas": owner to check by ear).
+- Demo results (Book 1 Ch 1): single voice v1 17:08 audio; multi-voice v1
+  (`samples/multivoice/`) 19:19 audio in about 16 min; multi-voice v2 with all of the above
+  (`samples/multivoice2/`) 21:51 audio in 9:04, 2.4x real-time. Audio is longer because of the
+  sentence pauses and 0.95 speed. The v2 run reused the cached script and cast: no LLM calls,
+  every character kept the voice from v1.
+
 Next steps:
 0. Owner compares `samples/multivoice/Desolate Era - demo.m4b` with the single-voice demo;
-   tune `INSIDE_PAUSE_MS`/`PARAGRAPH_END_MS` and voice pools from feedback. Multi-voice
-   synthesis speed could be improved by batching same-voice lines.
+   tune `INSIDE_PAUSE_MS`/`PARAGRAPH_END_MS`, the sentence pauses in textprep and `--speed`
+   from feedback (now `samples/multivoice2/`).
 1. Owner listens to the demo and samples; set the chosen voice as the default and fix names.
 2. Get full EPUBs onto the laptop (they're on Google Drive, account buggyde) and convert a
    real book; consider running long conversions overnight (whole books take days on CPU).
@@ -99,7 +113,7 @@ footnotes `[1. …]` and glosses after names (`Golden Crow [Sun]`) removed, tech
 dropped the whole story paragraph. Blank chapter page flagged.
 
 ### Natural audio
-Pauses (1.5 s titles/scene breaks, 0.45 s between chunks), 1,200-char chunks at paragraph ends,
+(Superseded at 23:25 by sentence-by-sentence pacing.) Pauses (1.5 s titles/scene breaks, 0.45 s between chunks), 1,200-char chunks at paragraph ends,
 per-chunk edge-silence trim (peak detection: ffmpeg 6.1's rms mode removed everything),
 loudnorm -18 LUFS, `sample` command comparing voices.
 

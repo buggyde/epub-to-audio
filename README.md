@@ -133,16 +133,38 @@ python3 epub2audiobook.py convert "Desolate Era.epub" --chapters 1-3 --script
 - **`<book>.cast.txt`** (next to the EPUB): `Speaker = voice`, filled in as new speakers
   appear (men and women get different voice pools; the narrator's voice is never reused).
   Edit freely. Two names for one character: `Lord of Cui Palace = Lord Cui`.
+- **Characters keep their voices.** The cast file is only ever added to: a voice once given
+  (or one you chose) is never changed by the program. Before a new name gets a voice, the
+  LLM is asked whether it is another name for a character already cast (also earlier in the
+  same chapter); if so it is added as an alias with the same voice.
+- **A whole series**: put the volumes in one folder with a `series.cast.txt` (an empty file
+  is fine to start); every volume then shares it, so characters sound the same in every book.
+  Or pass `--cast FILE`.
 - **`<book>.scripts/`**: one JSON file per chapter with every line's speaker, delivery and
   pause. Cached, so re-running costs nothing; edit a line's `speaker` to fix a mistake.
 - Quotes the model can't place are read by the narrator. Only double quotes (“…” or "…")
   are treated as speech.
 
+## Names the voice gets wrong
+
+```bash
+python3 epub2audiobook.py pronounce "The Silmarillion.epub"
+```
+
+Collects the book's unusual names (always capitalised, not English words, used 3+ times, not
+already in the fixes file) and asks the LLM for plain-English respellings (Fëanor →
+Fay-ah-nor). They are added to the end of the fixes file marked `(LLM)`; listen to a test
+chapter and correct or delete any that sound wrong. Chinese names already get respellings
+from `check`, so those are never asked about.
+
 ## How the audio is made to sound natural
 
-- **Pauses**: 1.5 s after chapter and Book titles and at scene breaks, 0.45 s between chunks
-- **Short requests**: about 1,200 characters each, always ending at a paragraph, so the
-  delivery stays steady (change with `--chunk-chars`)
+- **Sentence by sentence**: each sentence is its own request, followed by a pause sized by
+  how it ends: 0.3 s after `.`, 0.38 s after `?` or `!`, 0.55 s after `…` or `—`, 0.65 s
+  after a paragraph, 1.5 s after titles and at scene breaks. Very long sentences are split at
+  commas. Kokoro reads at 0.95 speed by default (`--speed`).
+- **In parallel**: 3 Kokoro processes with 3 CPU threads each (`--workers`, `--threads`); on
+  BugBoxU26 that was about 1.7x faster than one process using every thread.
 - **Clean joins**: silence the model leaves at the start and end of each chunk is trimmed
 - **Even volume**: each chapter is normalised to -18 LUFS, a comfortable audiobook level
 
@@ -153,12 +175,13 @@ you how long a whole book will take on your machine.
 
 `convert`: `--voice` (Kokoro: `bm_george` default, `bm_lewis`, `bf_emma`, `bf_isabella`, `af_heart`…), `--per-file N`, `--chapters 1-50`, `--title`,
 `--author`, `--keep-work`, `--script` (multi-voice).
-`script` and `convert --script`: `--llm-url`, `--llm-model`, `--llm-fallback`, `--llm-key-file`.
+`script`, `pronounce` and `convert --script`: `--llm-url`, `--llm-model`, `--llm-fallback`,
+`--llm-key-file`; `script` and `convert --script`: `--cast FILE`.
 `sample`: `--voices bm_george,bf_emma`, `--chapter N`, `--chars 1500`.
 All commands: `--profile general|translated|chinese`, `--fixes FILE`.
-`convert` and `sample`: `--engine kokoro|ollama`, `--speed` (Kokoro), `--kokoro-model`,
-`--kokoro-voices`, `--model` and `--host` (Ollama), `--bitrate 64k`,
-`--chunk-chars 1200`, `--out-dir`.
+`convert` and `sample`: `--engine kokoro|ollama`, `--speed 0.95` (Kokoro), `--workers 3`,
+`--threads 3`, `--kokoro-model`, `--kokoro-voices`, `--model` and `--host` (Ollama),
+`--bitrate 64k`, `--out-dir`.
 
 ## Adding rules for a new kind of book
 
