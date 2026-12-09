@@ -67,6 +67,14 @@ OmniRoute key: `/home/buggyde/Projects/Side/sendsalot-audio/.omniroute-key`, pas
   sentence pauses and 0.95 speed. The v2 run reused the cached script and cast: no LLM calls,
   every character kept the voice from v1.
 
+**Voice gender (23:30)**: owner asked that male characters always get male voices and female
+characters female ones. Before, gender came from a speaker's first line only and "unknown"
+fell to the male pool. Now: name ("Unknown female") > majority of the speaker's lines > the
+LLM (asked in the same call as the alias check, `identify_new_speakers`). The gender is written
+as a comment in the cast file; `gender_mismatches` warns (never edits) when a cast voice's
+gender (`bm_`/`am_` male, `bf_`/`af_` female) disagrees. 27 offline tests. The demo cast is
+all male and correct; not re-run on the laptop.
+
 Next steps:
 0. Owner compares `samples/multivoice/Desolate Era - demo.m4b` with the single-voice demo;
    tune `INSIDE_PAUSE_MS`/`PARAGRAPH_END_MS`, the sentence pauses in textprep and `--speed`

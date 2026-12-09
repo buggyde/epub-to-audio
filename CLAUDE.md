@@ -46,8 +46,10 @@ Turns EPUBs into `.m4b` audiobooks with a local Ollama speech model. Owner: Rich
    (text never changes), the LLM names each quote's speaker (OmniRoute, free models, key from
    env/key file), lines are cached in `<book>.scripts/`, voices in `<book>.cast.txt`, and
    `plan_script` builds a per-line plan with a voice and speed per line. The cast file is
-   append-only (`append_cast`), new names are checked for aliases first (`find_aliases`), and
-   `series.cast.txt` in the book's folder is shared by a series.
+   append-only (`append_cast`); new names go through `identify_new_speakers` (alias of an earlier
+   character? gender?) in one LLM call; `speaker_genders` (name, then majority of lines) picks
+   the male/female voice pool; `gender_mismatches` warns about wrong-gender voices without
+   changing them; `series.cast.txt` in the book's folder is shared by a series.
 5c. Speaking: `render_plan` collects every missing sentence and `audio.KokoroPool` speaks them
    in parallel (3 processes x 3 threads by default).
 6. `audio.encode_chapter`: one ffmpeg filter graph per chapter (trim edges, pauses,

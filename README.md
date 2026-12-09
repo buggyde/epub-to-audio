@@ -133,6 +133,13 @@ python3 epub2audiobook.py convert "Desolate Era.epub" --chapters 1-3 --script
 - **`<book>.cast.txt`** (next to the EPUB): `Speaker = voice`, filled in as new speakers
   appear (men and women get different voice pools; the narrator's voice is never reused).
   Edit freely. Two names for one character: `Lord of Cui Palace = Lord Cui`.
+- **Men get male voices, women female voices.** A character's gender comes from their name
+  ("Unknown female"), else the majority of their lines, else the LLM is asked. It is written
+  next to the voice in the cast file (`Yu Wei = bf_emma  # female`). Kokoro voices starting
+  `bm_`/`am_` are male, `bf_`/`af_` female. If a voice in the cast file is the wrong gender for
+  its character (say an older entry, or a hand edit), convert prints a warning naming the line
+  to change; it doesn't change it for you. Unknown gender gets a male voice marked
+  `# gender unknown - check`.
 - **Characters keep their voices.** The cast file is only ever added to: a voice once given
   (or one you chose) is never changed by the program. Before a new name gets a voice, the
   LLM is asked whether it is another name for a character already cast (also earlier in the

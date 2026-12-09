@@ -89,7 +89,7 @@ class ScriptTests(unittest.TestCase):
         lines = [{"speaker": "JI NING", "gender": "male"}, {"speaker": "Ji Ning"},
                  {"speaker": "Yu Wei", "gender": "female"}, {"speaker": "Unknown male", "gender": "male"}]
         added = script.cast_speakers(cast, lines, "bm_lewis")
-        self.assertEqual([name for name, _ in added], [script.NARRATOR, "JI NING", "Yu Wei", "Unknown male"])
+        self.assertEqual([row[0] for row in added], [script.NARRATOR, "JI NING", "Yu Wei", "Unknown male"])
         voices = [voice for _, voice in cast.values()]
         self.assertEqual(voices.count("bm_lewis"), 1)           # only the narrator has it
         self.assertEqual(len(set(voices)), len(voices))
@@ -110,16 +110,42 @@ class ScriptTests(unittest.TestCase):
             self.assertEqual(script.voice_for(script.load_cast(path), "Ji Ning"), "am_onyx")
             self.assertEqual(text.count("Ji Ning"), 1)
 
-    def test_aliases_only_point_earlier(self):
-        reply = json.dumps({"Lord of Cui Palace": "Lord Cui", "Lord Cui": "Lord of Cui Palace",
-                            "Ning": "ji ning", "Stranger": None, "Bao": "Nobody"})
+    def test_aliases_only_point_earlier_and_genders_come_back(self):
+        reply = json.dumps({"Lord of Cui Palace": {"same_as": "Lord Cui", "gender": "male"},
+                            "Lord Cui": {"same_as": "Lord of Cui Palace", "gender": "Male"},
+                            "Ning": {"same_as": "ji ning"}, "Yu Wei": {"same_as": None, "gender": "female"},
+                            "Bao": {"same_as": "Nobody", "gender": "robot"}})
         lines = [{"speaker": "Lord Cui", "text": "Wake up."}, {"speaker": "Lord of Cui Palace", "text": "Hm."}]
-        aliases = script.find_aliases(FakeClient(reply), ["m"], ["Lord Cui", "Lord of Cui Palace", "Ning",
-                                                               "Stranger", "Bao"], {"Ji Ning"}, lines)
+        aliases, genders = script.identify_new_speakers(
+            FakeClient(reply), ["m"], ["Lord Cui", "Lord of Cui Palace", "Ning", "Yu Wei", "Bao"], {"Ji Ning"}, lines)
         self.assertEqual(aliases, {"Lord of Cui Palace": "Lord Cui", "Ning": "Ji Ning"})
+        self.assertEqual(genders, {"Lord of Cui Palace": "male", "Lord Cui": "male", "Yu Wei": "female"})
 
-    def test_aliases_failure_means_no_aliases(self):
-        self.assertEqual(script.find_aliases(FakeClient(RuntimeError("down")), ["m"], ["A"], {"B"}, []), {})
+    def test_identify_failure_means_nothing_learned(self):
+        self.assertEqual(script.identify_new_speakers(FakeClient(RuntimeError("down")), ["m"], ["A"], {"B"}, []),
+                         ({}, {}))
+
+    def test_gender_by_name_then_majority(self):
+        lines = [{"speaker": "Yu Wei", "gender": "unknown"}, {"speaker": "Yu Wei", "gender": "female"},
+                 {"speaker": "Yu Wei", "gender": "female"}, {"speaker": "Yu Wei", "gender": "male"},
+                 {"speaker": "Unknown female", "gender": "male"}, {"speaker": "Bai", "gender": "unknown"}]
+        self.assertEqual(script.speaker_genders(lines),
+                         {"Yu Wei": "female", "Unknown female": "female", "Bai": "unknown"})
+
+    def test_women_get_female_voices_even_if_first_line_unsure(self):
+        cast = {}
+        lines = [{"speaker": "Yu Wei", "gender": "unknown"}, {"speaker": "Yu Wei", "gender": "female"},
+                 {"speaker": "Ji Ning", "gender": "male"}]
+        script.cast_speakers(cast, lines, "bm_george")
+        self.assertEqual(script.voice_gender(script.voice_for(cast, "Yu Wei")), "female")
+        self.assertEqual(script.voice_gender(script.voice_for(cast, "Ji Ning")), "male")
+
+    def test_wrong_gender_voice_is_reported_not_changed(self):
+        cast = {script.speaker_key(n): (n, v) for n, v in
+                [(script.NARRATOR, "bm_george"), ("Yu Wei", "bm_lewis"), ("Ji Ning", "am_adam")]}
+        self.assertEqual(script.gender_mismatches(cast, {"Yu Wei": "female", "Ji Ning": "male"}),
+                         [("Yu Wei", "female", "bm_lewis")])
+        self.assertEqual(cast[script.speaker_key("Yu Wei")][1], "bm_lewis")
 
     def test_alias_shares_a_voice(self):
         cast = {}

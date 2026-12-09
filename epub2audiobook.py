@@ -310,28 +310,38 @@ def chapter_scripts(args, cleaned, numbers, narrator_voice):
             dialogue = sum(line["speaker"] != script.NARRATOR for line in spoken)
             print(f"  [{number}] scripted: {len(spoken)} lines, {dialogue} dialogue, "
                   f"{unknown} quote(s) with no speaker found (narrated), {time.monotonic() - t0:.0f}s", flush=True)
-        for name, value in added:
-            print(f"      cast: {name} = {value}", flush=True)
+        for name, value, note in added:
+            print(f"      cast: {name} = {value}  ({note})", flush=True)
     return scripts, cast
 
 
 def keep_voices(client, models, cast, cast_file, lines, narrator_voice):
     """Cast the new speakers in `lines` and append them to the cast file; returns the rows added.
 
-    A new name the LLM recognises as a character already cast becomes an alias, so the
-    character keeps one voice. Existing entries are never changed.
+    Men get male voices and women female ones: gender comes from the speaker's name, else
+    the majority of their lines, else the LLM. A new name the LLM recognises as a character
+    already cast becomes an alias, so the character keeps one voice. Existing entries are
+    never changed; a voice of the wrong gender is reported so the owner can change it.
     """
+    genders = script.speaker_genders(lines)
     new = list(dict.fromkeys(line["speaker"] for line in lines if line.get("speaker")   # first-seen order
                              and script.speaker_key(line["speaker"]) not in cast
                              and not line["speaker"].startswith("Unknown")))
     known = {name for name, _ in cast.values() if name != script.NARRATOR and not name.startswith("Unknown")}
-    aliases = script.find_aliases(client, models, new, known, lines)
+    asked = [name for name in new if known or len(new) > 1 or genders.get(name) == "unknown"]
+    aliases, llm_genders = script.identify_new_speakers(client, models, asked, known, lines)
+    for name, gender in llm_genders.items():
+        if genders.get(name, "unknown") == "unknown":
+            genders[name] = gender
     rows = []
     for name, same_as in aliases.items():
         cast[script.speaker_key(name)] = (name, same_as)
-        rows.append((name, same_as))
-    rows += script.cast_speakers(cast, lines, narrator_voice)
+        rows.append((name, same_as, f"same character ({genders.get(name, 'unknown')})"))
+    rows += script.cast_speakers(cast, lines, narrator_voice, genders)
     script.append_cast(cast_file, rows)
+    for name, gender, voice in script.gender_mismatches(cast, genders):
+        print(f"      warning: {name} is {gender} but has the voice {voice}; change it in {cast_file.name}",
+              flush=True)
     return rows
 
 

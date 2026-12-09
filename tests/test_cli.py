@@ -30,7 +30,7 @@ class CastTests(unittest.TestCase):
             lines = [{"speaker": "Lord Cui", "gender": "male", "text": "Wake up."},
                      {"speaker": "Lord of Cui Palace", "gender": "male", "text": "Hm."},
                      {"speaker": "Unknown male", "gender": "male", "text": "Faster!"}]
-            client = FakeClient(json.dumps({"Lord of Cui Palace": "Lord Cui"}))
+            client = FakeClient(json.dumps({"Lord of Cui Palace": {"same_as": "Lord Cui", "gender": "male"}}))
             cli.keep_voices(client, ["m"], {}, path, lines, "bm_george")
             cast = script.load_cast(path)
             self.assertEqual(cast[script.speaker_key("Lord of Cui Palace")][1], "Lord Cui")
@@ -43,12 +43,23 @@ class CastTests(unittest.TestCase):
             cli.keep_voices(FakeClient(), ["m"], {}, path, [{"speaker": "Ji Ning", "text": "Hi."}], "bm_george")
             first = script.voice_for(script.load_cast(path), "Ji Ning")
             cast = script.load_cast(path)
-            cli.keep_voices(FakeClient(json.dumps({"Yu Wei": None})), ["m"], cast, path,
+            cli.keep_voices(FakeClient(json.dumps({"Yu Wei": {"same_as": None, "gender": "female"}})), ["m"], cast, path,
                             [{"speaker": "Yu Wei", "gender": "female", "text": "Yes."},
                              {"speaker": "JI NING", "text": "No."}], "bm_lewis")
             cast = script.load_cast(path)
             self.assertEqual(script.voice_for(cast, "Ji Ning"), first)
             self.assertEqual(script.voice_for(cast, script.NARRATOR), "bm_george")   # first narrator stays
+            self.assertEqual(script.voice_gender(script.voice_for(cast, "Yu Wei")), "female")
+            self.assertIn("Yu Wei = bf_", path.read_text())
+            self.assertIn("# female", path.read_text())
+
+    def test_llm_decides_gender_when_lines_dont(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "book.cast.txt"
+            client = FakeClient(json.dumps({"Su Yan": {"same_as": None, "gender": "female"}}))
+            cli.keep_voices(client, ["m"], {}, path, [{"speaker": "Su Yan", "gender": "unknown", "text": "Go."}],
+                            "bm_george")
+            self.assertEqual(script.voice_gender(script.voice_for(script.load_cast(path), "Su Yan")), "female")
 
 
 if __name__ == "__main__":

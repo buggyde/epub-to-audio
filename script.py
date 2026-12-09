@@ -298,28 +298,67 @@ def load_cast(path):
     return cast
 
 
-def cast_speakers(cast, lines, narrator_voice):
-    """Give every new speaker in `lines` a voice, rotating through the male or female voices.
+def speaker_genders(lines):
+    """{speaker: "male" | "female" | "unknown"}: a name saying so ("Unknown female") decides,
+    else the majority of the gender the LLM gave each of their lines."""
+    votes = {}
+    for line in lines:
+        if line.get("speaker") and line["speaker"] != NARRATOR:
+            votes.setdefault(line["speaker"], Counter())[line.get("gender", "unknown")] += 1
+    genders = {}
+    for name, counts in votes.items():
+        words = name.lower().split()
+        if "female" in words or "woman" in words:
+            genders[name] = "female"
+        elif "male" in words or "man" in words:
+            genders[name] = "male"
+        elif counts["male"] != counts["female"]:
+            genders[name] = "male" if counts["male"] > counts["female"] else "female"
+        else:
+            genders[name] = "unknown"
+    return genders
 
-    Returns [(name, voice)] added. Speakers already in the cast keep their voice, always; the
-    narrator's voice is never given to a character.
+
+def voice_gender(voice):
+    """'male' or 'female' for a Kokoro voice name (bm_/am_ male, bf_/af_ female), else None."""
+    match = re.match(r"^[a-z]([mf])_", voice or "")
+    return {"m": "male", "f": "female"}.get(match[1]) if match else None
+
+
+def gender_mismatches(cast, genders):
+    """[(speaker, gender, voice)] where a speaker's voice is the other gender's."""
+    wrong = []
+    for name, gender in genders.items():
+        voice = voice_for(cast, name) if speaker_key(name) in cast else None
+        if gender in ("male", "female") and voice_gender(voice) not in (None, gender):
+            wrong.append((name, gender, voice))
+    return wrong
+
+
+def cast_speakers(cast, lines, narrator_voice, genders=None):
+    """Give every new speaker in `lines` a voice from the male or female voices, by their gender.
+
+    `genders` ({speaker: gender}) defaults to speaker_genders(lines). Returns [(name, voice, note)]
+    added. Speakers already in the cast keep their voice, always; the narrator's voice is never
+    given to a character. A speaker of unknown gender gets a male voice, noted for checking.
     """
+    genders = genders or speaker_genders(lines)
     added = []
     if speaker_key(NARRATOR) not in cast:
         cast[speaker_key(NARRATOR)] = (NARRATOR, narrator_voice)
-        added.append((NARRATOR, narrator_voice))
+        added.append((NARRATOR, narrator_voice, "narrator"))
     narrator_voice = voice_for(cast, NARRATOR)
     used = Counter(voice for _, voice in cast.values())
     for line in lines:
         name = line.get("speaker")
         if not name or speaker_key(name) in cast:
             continue
-        female = line.get("gender") == "female" or "female" in name.lower()
-        pool = [v for v in (FEMALE_VOICES if female else MALE_VOICES) if v != narrator_voice]
+        gender = genders.get(name, "unknown")
+        pool = [v for v in (FEMALE_VOICES if gender == "female" else MALE_VOICES) if v != narrator_voice]
         voice = min(pool, key=lambda v: (used[v], pool.index(v)))   # least used, in pool order
         cast[speaker_key(name)] = (name, voice)
         used[voice] += 1
-        added.append((name, voice))
+        added.append((name, voice, gender if gender != "unknown" else "gender unknown - check"))
     return added
 
 
@@ -345,7 +384,7 @@ CAST_HEADER = """# Voice for each speaker. Edit freely; re-run convert to apply 
 
 
 def append_cast(path, rows):
-    """Add (name, voice or other name) rows to the end of the cast file, creating it if needed.
+    """Add (name, voice or other name[, note]) rows to the end of the cast file, creating it if needed.
 
     Only appends, so voices already given, and anything the user edited, stay as they are.
     """
@@ -354,40 +393,45 @@ def append_cast(path, rows):
     text = "" if path.exists() else CAST_HEADER
     if path.exists() and not path.read_text(encoding="utf-8").endswith("\n"):
         text = "\n"
-    text += "".join(f"{name} = {value}\n" for name, value in rows)
+    text += "".join(f"{row[0]} = {row[1]}" + (f"  # {row[2]}" if len(row) > 2 and row[2] else "") + "\n"
+                    for row in rows)
     with path.open("a", encoding="utf-8") as f:
         f.write(text)
 
 
 # ---------- Same character, another name ----------
 
-ALIAS_PROMPT = """These speaker names are in an audiobook of a novel, earliest first:
+IDENTIFY_PROMPT = """These speaker names are in an audiobook of a novel, earliest first:
 {known}
 
 These names are new in the latest chapter, with some of their lines:
 {new}
 
-For each new name, is it another name for a character listed EARLIER in the first list (a title,
-surname, nickname or longer form, e.g. "Lord of Cui Palace" is "Lord Cui", "Ning" is "Ji Ning")?
-Only say so when the lines make it clear. Return ONLY a JSON object mapping each new name to that
-earlier name exactly as written in the first list, or null if it is a different character."""
+For each new name answer two things:
+- "same_as": is it another name for a character listed EARLIER in the first list (a title, surname,
+  nickname or longer form, e.g. "Lord of Cui Palace" is "Lord Cui", "Ning" is "Ji Ning")? Give that
+  earlier name exactly as written in the first list, or null if it is a different character. Only
+  say so when the lines make it clear.
+- "gender": "male" or "female" (from the name, the lines and what the book says), or "unknown".
+
+Return ONLY a JSON object: {"<new name>": {"same_as": ..., "gender": ...}, ...}"""
 
 
-def find_aliases(client, models, new_names, known_names, lines):
-    """{new name: earlier name} for new speakers the model says are characters seen before.
+def identify_new_speakers(client, models, new_names, known_names, lines):
+    """Ask the LLM about new speakers; returns ({new name: earlier name}, {new name: gender}).
 
     `new_names` is in first-seen order; a new name may also match a new name seen before it
     in the same chapter. A name only ever points at an earlier one, so there are no loops.
     """
-    if len(new_names) + len(known_names) < 2 or not new_names:
-        return {}
+    if not new_names:
+        return {}, {}
     said = {}
     for line in lines:
         if line.get("speaker") in new_names and len(said.setdefault(line["speaker"], [])) < 3:
             said[line["speaker"]].append(line["text"][:150])
     new = "\n".join(f"- {name}: " + " / ".join(said.get(name, [])) for name in new_names)
     candidates = sorted(known_names) + list(new_names)
-    prompt = ALIAS_PROMPT.replace("{known}", "\n".join(f"- {name}" for name in candidates))
+    prompt = IDENTIFY_PROMPT.replace("{known}", "\n".join(f"- {name}" for name in candidates))
     prompt = prompt.replace("{new}", new)
     order = {speaker_key(name): i for i, name in enumerate(candidates)}   # known names count as earliest
     for model in models:
@@ -395,16 +439,20 @@ def find_aliases(client, models, new_names, known_names, lines):
             reply = client.chat.completions.create(model=model, temperature=0,
                                                    messages=[{"role": "user", "content": prompt}])
             found = json_object(reply.choices[0].message.content or "")
-        except Exception as err:   # no answer: everyone new simply gets their own voice
+        except Exception as err:   # no answer: everyone new gets their own voice, gender from their lines
             print(f"      {model}: {type(err).__name__}: {str(err)[:120]}", flush=True)
             continue
-        aliases = {}
-        for new_name, old in found.items():
-            target = speaker_key(str(old or ""))
-            if new_name in new_names and target in order and order[target] < order[speaker_key(new_name)]:
+        aliases, genders = {}, {}
+        for new_name, answer in found.items():
+            if new_name not in new_names or not isinstance(answer, dict):
+                continue
+            target = speaker_key(str(answer.get("same_as") or ""))
+            if target in order and order[target] < order[speaker_key(new_name)]:
                 aliases[new_name] = candidates[order[target]]
-        return aliases
-    return {}
+            if str(answer.get("gender", "")).lower() in ("male", "female"):
+                genders[new_name] = str(answer["gender"]).lower()
+        return aliases, genders
+    return {}, {}
 
 
 # ---------- Speaking ----------
