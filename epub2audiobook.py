@@ -190,7 +190,7 @@ def part_path(out_dir, stem, part, part_count, first, last, part_first, part_las
     return out_dir / f"{name}.m4b"
 
 
-PIPELINE_VERSION = "2"   # bump when audio processing changes, so cached chapters are re-made
+PIPELINE_VERSION = "3"   # bump when audio processing changes, so cached chapters are re-made
 
 
 ENGINE_VOICES = {   # default voice(s) per engine: (convert, sample)
@@ -200,46 +200,51 @@ ENGINE_VOICES = {   # default voice(s) per engine: (convert, sample)
 
 
 def make_synthesizer(args):
-    """Return (synthesize(voice, text, wav_path, speed factor), engine id for cache keys) for the engine."""
+    """Return (speak_all(jobs), engine id for cache keys) for the chosen engine.
+
+    A job is (voice, speed factor, text, wav path); speak_all writes every wav, in parallel
+    when the engine allows it.
+    """
     if args.engine == "kokoro":
         try:
-            engine = audio.kokoro_engine(args.kokoro_model, args.kokoro_voices)
+            if args.workers > 1:
+                speak_all = audio.KokoroPool(args.kokoro_model, args.kokoro_voices, args.workers, args.threads)
+            else:
+                engine = audio.kokoro_engine(args.kokoro_model, args.kokoro_voices, args.threads)
+                def speak_all(jobs):
+                    for voice, factor, text, wav in jobs:
+                        audio.synthesize_kokoro(engine, voice, text, wav, factor)
         except (ImportError, FileNotFoundError) as err:
             sys.exit(f"Kokoro isn't ready: {err}\n"
                      "Install it with: pip install kokoro-onnx soundfile, and pass --kokoro-model and "
                      "--kokoro-voices (or set KOKORO_MODEL and KOKORO_VOICES).")
-        engine_id = f"kokoro:{Path(args.kokoro_model).name}:{args.speed}"
-        return (lambda voice, text, wav, factor=1.0:
-                audio.synthesize_kokoro(engine, voice, text, wav, args.speed * factor)), engine_id
-    client = audio.ollama_client(args.host)   # Ollama speech has no speed setting: factor is ignored
-    return (lambda voice, text, wav, factor=1.0:
-            audio.synthesize(client, args.model, voice, text, wav)), f"ollama:{args.model}"
+        return speak_all, f"kokoro:{Path(args.kokoro_model).name}"
+    client = audio.ollama_client(args.host)
+
+    def speak_all(jobs):   # Ollama speech has no speed setting: the factor is ignored
+        for voice, _, text, wav in jobs:
+            audio.synthesize(client, args.model, voice, text, wav)
+    return speak_all, f"ollama:{args.model}"
 
 
-def speak(synthesize, engine_id, voice, text, out, work_dir, chunk_chars, bitrate):
-    """Speak `text` in one voice into the .m4a `out`, in chunks with pauses between them."""
-    plan = [item if isinstance(item, int) else (voice, 1.0, item)
-            for item in textprep.plan_speech(text, chunk_chars)]
-    render_plan(synthesize, engine_id, plan, out, work_dir, bitrate)
-
-
-def render_plan(synthesize, engine_id, plan, out, work_dir, bitrate):
-    """Speak a plan of [(voice, speed factor, text) | ms of silence] into the .m4a `out`."""
-    pieces = []
+def render_plan(speak_all, engine_id, plan, out, work_dir, bitrate):
+    """Speak a plan of [(voice, speed, text) | ms of silence] into the .m4a `out`."""
+    pieces, jobs = [], []
     for item in plan:
         if not isinstance(item, int):
-            voice, factor, text = item
-            wav = work_dir / f"chunk-{audio.text_digest(engine_id, voice, str(factor), text)}.wav"
-            synthesize(voice, text, wav, factor)
+            voice, speed, text = item
+            wav = work_dir / f"chunk-{audio.text_digest(engine_id, voice, f'{speed:.3f}', text)}.wav"
+            jobs.append((voice, speed, text, wav))
             item = wav
         pieces.append(item)
+    speak_all(jobs)
     audio.encode_chapter(pieces, out, bitrate)
     for item in pieces:
         if not isinstance(item, int):
             item.unlink(missing_ok=True)
 
 
-def speak_chapter(synthesize, engine_id, args, number, plan, work_dir):
+def speak_chapter(speak_all, engine_id, args, number, plan, work_dir):
     """Return the chapter's .m4a for `plan`, generating it unless an up-to-date one exists."""
     digest = audio.text_digest(PIPELINE_VERSION, engine_id, args.bitrate, repr(plan))
     out = work_dir / f"ch{number:05d}-{digest}.m4a"
@@ -247,14 +252,14 @@ def speak_chapter(synthesize, engine_id, args, number, plan, work_dir):
         return out
     for stale in work_dir.glob(f"ch{number:05d}-*.m4a"):
         stale.unlink()  # text, voices, engine or settings changed since this was made
-    render_plan(synthesize, engine_id, plan, out, work_dir, args.bitrate)
+    render_plan(speak_all, engine_id, plan, out, work_dir, args.bitrate)
     return out
 
 
 def one_voice_plan(args, text):
     """The plan for reading `text` in the single --voice."""
-    return [item if isinstance(item, int) else (args.voice, 1.0, item)
-            for item in textprep.plan_speech(text, args.chunk_chars)]
+    return [item if isinstance(item, int) else (args.voice, args.speed, item)
+            for item in textprep.plan_speech(text)]
 
 
 # ---------- Scripts (multi-voice) ----------
@@ -353,13 +358,14 @@ def cmd_sample(args):
     out_dir = args.out_dir or args.epub.parent
     work_dir = out_dir / f"{args.epub.stem}.work"
     work_dir.mkdir(parents=True, exist_ok=True)
-    synthesize, engine_id = make_synthesizer(args)
+    speak_all, engine_id = make_synthesizer(args)
     voices = args.voices or ENGINE_VOICES[args.engine][1]
     print(f"Sample from '{textprep.full_title(chapter)}' ({len(text):,} characters), engine {args.engine}")
     for voice in [v.strip() for v in voices.split(",") if v.strip()]:
         out = out_dir / f"{args.epub.stem} - sample - {voice}.m4a"
         started = time.monotonic()
-        speak(synthesize, engine_id, voice, text, out, work_dir, args.chunk_chars, args.bitrate)
+        args.voice = voice
+        render_plan(speak_all, engine_id, one_voice_plan(args, text), out, work_dir, args.bitrate)
         took = time.monotonic() - started
         print(f"  {voice}: {out.name}  ({audio.duration_ms(out) / 1000:.0f}s of audio in {took:.0f}s)")
     if not any(work_dir.iterdir()):
@@ -388,7 +394,7 @@ def cmd_convert(args):
     texts = {n: textprep.speech_text(cleaned[n], fixes, starts[n - 1]) for n in cleaned}
     part_count = -(-len(chapters) // args.per_file)
     args.voice = args.voice or ENGINE_VOICES[args.engine][0]
-    synthesize, engine_id = make_synthesizer(args)
+    speak_all, engine_id = make_synthesizer(args)
     print(f"{title} by {author}: chapters {first}-{last} of {len(chapters)}, "
           f"{args.per_file} per file, {args.engine} voice {args.voice}"
           + (", multi-voice script" if args.script else ""))
@@ -398,7 +404,8 @@ def cmd_convert(args):
             return one_voice_plan(args, texts[number])
         scripts, cast = chapter_scripts(args, cleaned, [number], args.voice)
         titles = textprep.spoken_titles(cleaned[number], starts[number - 1])
-        return script.plan_script(scripts[number], cast, [textprep.speakable(t, fixes) for t in titles], fixes)
+        return script.plan_script(scripts[number], cast, [textprep.speakable(t, fixes) for t in titles], fixes,
+                                  args.speed)
 
     started, chars_done, chars_left = time.monotonic(), 0, sum(map(len, texts.values()))
     for part in range((first - 1) // args.per_file + 1, (last - 1) // args.per_file + 2):
@@ -416,7 +423,7 @@ def cmd_convert(args):
             chapter_title = fixes.say(textprep.full_title(cleaned[number]))   # cleaned: fuller titles, names fixed
             print(f"  [{number}/{len(chapters)}] {chapter_title[:60]}", flush=True)
             t0 = time.monotonic()
-            files.append(speak_chapter(synthesize, engine_id, args, number, chapter_plan(number), work_dir))
+            files.append(speak_chapter(speak_all, engine_id, args, number, chapter_plan(number), work_dir))
             marks.append((chapter_title, audio.duration_ms(files[-1])))
             chars_left -= len(texts[number])
             if time.monotonic() - t0 > 1:  # only count chapters actually spoken this run
@@ -461,13 +468,16 @@ def parse_args():
                        help="Kokoro model file (default: $KOKORO_MODEL, else ./kokoro-v1.0.onnx)")
         p.add_argument("--kokoro-voices", default=os.environ.get("KOKORO_VOICES", "voices-v1.0.bin"),
                        help="Kokoro voices file (default: $KOKORO_VOICES, else ./voices-v1.0.bin)")
-        p.add_argument("--speed", type=float, default=1.0, help="Kokoro speaking speed (default 1.0)")
+        p.add_argument("--speed", type=float, default=0.95,
+                       help="Kokoro speaking speed (default 0.95, a little slower than the voice's own pace)")
         p.add_argument("--model", default="phonon", help="Ollama speech model (with --engine ollama)")
         p.add_argument("--host", default=os.environ.get("OLLAMA_HOST", "http://localhost:11434"),
                        help="Ollama server (with --engine ollama)")
         p.add_argument("--bitrate", default="64k")
-        p.add_argument("--chunk-chars", type=int, default=textprep.CHUNK_CHARS,
-                       help=f"characters per speech request (default {textprep.CHUNK_CHARS}, max {textprep.MAX_CHARS})")
+        p.add_argument("--workers", type=int, default=int(os.environ.get("KOKORO_WORKERS", 3)),
+                       help="Kokoro processes speaking at once (default: $KOKORO_WORKERS, else 3)")
+        p.add_argument("--threads", type=int, default=int(os.environ.get("KOKORO_THREADS", 3)),
+                       help="CPU threads per Kokoro process (default: $KOKORO_THREADS, else 3; 0 = all)")
         p.add_argument("--out-dir", type=Path, help="where to write audio (default: next to the EPUB)")
 
     def add_llm(p):
@@ -511,8 +521,10 @@ def parse_args():
     sample.add_argument("--chars", type=int, default=1500, help="approximate passage length (default 1500)")
 
     args = parser.parse_args()
-    if getattr(args, "chunk_chars", textprep.CHUNK_CHARS) < 200:
-        sys.exit("--chunk-chars must be at least 200")
+    if getattr(args, "workers", 1) < 1 or getattr(args, "threads", 0) < 0:
+        sys.exit("--workers must be at least 1 and --threads 0 or more")
+    if not 0.5 <= getattr(args, "speed", 1.0) <= 2.0:
+        sys.exit("--speed must be between 0.5 and 2.0")
     if args.epub.suffix.lower() != ".epub" or not args.epub.is_file():
         sys.exit(f"Not an EPUB file: {args.epub}")
     return args

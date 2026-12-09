@@ -22,11 +22,15 @@ from pinyin import ENGLISH_WORD_ZIPF, segment_pinyin
 warnings.filterwarnings("ignore", category=XMLParsedAsHTMLWarning)  # EPUB XHTML parses fine as HTML
 
 MIN_CHAPTER_CHARS = 200   # spine items with less text (title pages, separators) are skipped
-MAX_CHARS = 4000          # Ollama speech input limit is 4,096 characters per request
-CHUNK_CHARS = 1200        # target request size: shorter chunks keep the voice's delivery steady
+MAX_CHARS = 600           # longest piece spoken in one request; longer sentences split at commas, then words
 SCENE_BREAK = "* * *"     # marks a longer pause: scene breaks, and after spoken titles
-PARAGRAPH_PAUSE_MS = 450  # silence between chunks (chunks always end at a paragraph)
+PARAGRAPH_PAUSE_MS = 650  # silence after a paragraph
 SCENE_PAUSE_MS = 1500     # silence at SCENE_BREAK
+# Each sentence is spoken on its own, then a pause sized by how it ends (owner found one long
+# request per 1,200 characters rushed): '.' short, '?' '!' a little longer, '…' or '—' trailing off longest
+SENTENCE_PAUSE_MS = 300
+QUESTION_PAUSE_MS = 380
+TRAILING_PAUSE_MS = 550
 BLOCK_TAGS = ["p", "h1", "h2", "h3", "h4", "h5", "h6", "li", "blockquote",
               "div", "pre", "td", "dd", "dt"]
 
@@ -588,8 +592,8 @@ def speakable(text, fixes):
     return spell_out_numbers(text)
 
 
-def plan_speech(text, chunk_chars=CHUNK_CHARS):
-    """Turn speech text into [str to speak | int milliseconds of silence], in order."""
+def plan_speech(text):
+    """Turn speech text into [str to speak | int milliseconds of silence]: sentences, paragraphs, scenes."""
     plan = []
     for block in text.split(f"\n\n{SCENE_BREAK}\n\n"):
         block = block.replace(SCENE_BREAK, "").strip()
@@ -597,49 +601,74 @@ def plan_speech(text, chunk_chars=CHUNK_CHARS):
             continue
         if plan:
             plan.append(SCENE_PAUSE_MS)
-        for i, chunk in enumerate(chunk_text(block, min(chunk_chars, MAX_CHARS))):
+        for i, paragraph in enumerate(p for p in block.split("\n\n") if p.strip()):
             if i:
                 plan.append(PARAGRAPH_PAUSE_MS)
-            plan.append(chunk)
+            plan += sentence_plan(paragraph)
     return plan
 
 
-def split_long(piece, pattern, limit):
-    """Split `piece` on `pattern`, regrouping parts so each is <= limit."""
-    parts, current = [], ""
-    for part in re.split(pattern, piece):
-        candidate = f"{current} {part}".strip()
-        if len(candidate) <= limit:
-            current = candidate
-        else:
-            if current:
-                parts.append(current)
-            current = part
-    if current:
-        parts.append(current)
-    return parts
+# A sentence ends at . ! ? or … (plus any closing quote or bracket) before a space and a capital,
+# digit or opening quote. Abbreviations like 'Mr.' don't end one.
+SENTENCE_END = re.compile(r"[.!?…]+[\"”’)\]]*(?=\s+[\"“‘(\[]?[A-Z0-9])")
+ABBREVIATION = re.compile(r"(?:^|\s)(?:Mr|Mrs|Ms|Dr|St|Mt|Jr|Sr|Prof|Gen|Capt|Lt|Col|Sgt|vs|etc|No)\.$")
 
 
-def chunk_text(text, limit=MAX_CHARS):
-    """Split text into chunks <= limit, breaking at paragraphs, then sentences, then words."""
-    pieces = []
-    for paragraph in text.split("\n\n"):
-        if len(paragraph) <= limit:
-            pieces.append(paragraph)
+def split_sentences(text):
+    """Split a passage into sentences, keeping every character."""
+    sentences, start = [], 0
+    for m in SENTENCE_END.finditer(text):
+        if ABBREVIATION.search(text[start:m.end()]):
             continue
-        for sentence in split_long(paragraph, r"(?<=[.!?…])\s+", limit):
-            pieces += [sentence] if len(sentence) <= limit else split_long(sentence, r"\s+", limit)
-    chunks, current = [], ""
-    for piece in pieces:
-        candidate = f"{current}\n\n{piece}" if current else piece
-        if len(candidate) <= limit:
-            current = candidate
-        else:
-            chunks.append(current)
-            current = piece
-    if current:
-        chunks.append(current)
-    return chunks
+        sentences.append(text[start:m.end()].strip())
+        start = m.end()
+    if text[start:].strip():
+        sentences.append(text[start:].strip())
+    return sentences
+
+
+def sentence_pause(sentence):
+    """Silence after a sentence, from how it ends."""
+    end = sentence.rstrip("\"”’)] ")
+    if end.endswith(("…", "...", "—", "-")):
+        return TRAILING_PAUSE_MS
+    if end.endswith(("?", "!")):
+        return QUESTION_PAUSE_MS
+    return SENTENCE_PAUSE_MS
+
+
+COMMA_PAUSE_MS = 150      # between the pieces of a sentence too long for one request
+
+
+def sentence_plan(text):
+    """[sentence | ms of silence] for one passage, with no pause at the end."""
+    plan = []
+    for sentence in split_sentences(text):
+        for i, piece in enumerate(split_long(sentence, MAX_CHARS)):
+            if plan:
+                plan.append(COMMA_PAUSE_MS if i else sentence_pause(plan[-1]))
+            plan.append(piece)
+    return plan
+
+
+def split_long(sentence, limit):
+    """Split a sentence longer than `limit` at commas, semicolons and colons, then at spaces."""
+    if len(sentence) <= limit:
+        return [sentence]
+    for pattern in (r"(?<=[,;:])\s+", r"\s+"):
+        parts, current = [], ""
+        for part in re.split(pattern, sentence):
+            candidate = f"{current} {part}".strip()
+            if len(candidate) <= limit or not current:
+                current = candidate
+            else:
+                parts.append(current)
+                current = part
+        parts.append(current)
+        if all(len(part) <= limit for part in parts):
+            return parts
+        sentence_parts = parts
+    return [piece[i:i + limit] for piece in sentence_parts for i in range(0, len(piece), limit)]
 
 
 # ---------- Broken characters ----------

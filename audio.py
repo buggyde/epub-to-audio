@@ -43,13 +43,20 @@ def synthesize(client, model, voice, text, out_path, retries=3):
             time.sleep(2 ** attempt)
 
 
-def kokoro_engine(model_path, voices_path):
-    """Load Kokoro (kokoro-onnx) from its model and voices files; runs on CPU, no server needed."""
+def kokoro_engine(model_path, voices_path, threads=0):
+    """Load Kokoro (kokoro-onnx) from its model and voices files; runs on CPU, no server needed.
+
+    `threads` limits the CPU threads it uses (0: onnxruntime's default, all of them).
+    """
+    import onnxruntime as rt
     from kokoro_onnx import Kokoro   # optional dependency: only needed for --engine kokoro
     for path in (model_path, voices_path):
         if not Path(path).is_file():
             raise FileNotFoundError(f"Kokoro file not found: {path}")
-    return Kokoro(str(model_path), str(voices_path))
+    options = rt.SessionOptions()
+    options.intra_op_num_threads = threads
+    session = rt.InferenceSession(str(model_path), sess_options=options, providers=["CPUExecutionProvider"])
+    return Kokoro.from_session(session, str(voices_path))
 
 
 def kokoro_lang(voice):
@@ -66,6 +73,42 @@ def synthesize_kokoro(engine, voice, text, out_path, speed=1.0):
     tmp = out_path.with_name(out_path.stem + ".part.wav")
     sf.write(tmp, samples, rate, subtype="PCM_16")
     tmp.replace(out_path)
+
+
+# Parallel Kokoro: on BugBoxU26 (i7-1265U, 12 threads) 3 processes x 3 threads made audio about
+# 1.7x faster than one process using every thread; more processes were slower (see WORKLOG).
+_worker_engine = None
+
+
+def _start_kokoro_worker(model_path, voices_path, threads):
+    global _worker_engine
+    _worker_engine = kokoro_engine(model_path, voices_path, threads)
+
+
+def _kokoro_job(job):
+    voice, speed, text, out_path = job
+    synthesize_kokoro(_worker_engine, voice, text, out_path, speed)
+
+
+class KokoroPool:
+    """Speaks many (voice, speed, text, wav path) jobs at once in separate Kokoro processes."""
+
+    def __init__(self, model_path, voices_path, workers, threads):
+        from concurrent.futures import ProcessPoolExecutor
+        import importlib.util
+        if importlib.util.find_spec("kokoro_onnx") is None:   # fail here, not in every worker
+            raise ImportError("kokoro_onnx is not installed")
+        for path in (model_path, voices_path):
+            if not Path(path).is_file():
+                raise FileNotFoundError(f"Kokoro file not found: {path}")
+        self.pool = ProcessPoolExecutor(workers, initializer=_start_kokoro_worker,
+                                        initargs=(str(model_path), str(voices_path), threads))
+
+    def __call__(self, jobs):
+        list(self.pool.map(_kokoro_job, jobs))   # list(): wait, and re-raise any worker error
+
+    def close(self):
+        self.pool.shutdown()
 
 
 def run_ffmpeg(*args):

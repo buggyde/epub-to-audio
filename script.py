@@ -354,27 +354,28 @@ def delivery_speed(delivery):
     return 1.0
 
 
-def plan_script(lines, cast, titles, fixes):
-    """Turn a script into [(voice, speed factor, text to speak) | ms of silence], titles first."""
-    narrator = cast[speaker_key(NARRATOR)][1]
+def plan_script(lines, cast, titles, fixes, speed=1.0):
+    """Turn a script into [(voice, speed, text to speak) | ms of silence], titles first.
+
+    Each line is spoken sentence by sentence (textprep.sentence_plan); `speed` is the base
+    speed, nudged per line by its delivery.
+    """
+    narrator = voice_for(cast, NARRATOR)
     plan = []
     for title in titles:
-        plan += [(narrator, 1.0, title), textprep.SCENE_PAUSE_MS]
+        plan += [(narrator, speed, title), textprep.SCENE_PAUSE_MS]
     for line in lines:
         if line.get("scene_break"):
             if plan and isinstance(plan[-1], int):
                 plan[-1] = max(plan[-1], textprep.SCENE_PAUSE_MS)
             continue
-        voice = voice_for(cast, line["speaker"])
         text = textprep.speakable(textprep.calm_shouting(line["text"]), fixes)
         if not re.search(r"\w", text):
             continue
-        for i, chunk in enumerate(textprep.chunk_text(text, textprep.MAX_CHARS)):
-            if i:
-                plan.append(textprep.PARAGRAPH_PAUSE_MS)
-            plan.append((voice, delivery_speed(line.get("delivery")), chunk))
+        voice, line_speed = voice_for(cast, line["speaker"]), round(speed * delivery_speed(line.get("delivery")), 3)
+        plan += [item if isinstance(item, int) else (voice, line_speed, item)
+                 for item in textprep.sentence_plan(text)]
         plan.append(int(line.get("pause_after_ms", DEFAULT_PAUSE_MS)))
     while plan and isinstance(plan[-1], int):
         plan.pop()
     return plan
-
