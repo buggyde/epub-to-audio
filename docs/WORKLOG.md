@@ -23,6 +23,18 @@ default engine is Kokoro and it reads those env vars.
 
 Waiting on the owner: favourite voice, and names/sounds that came out wrong.
 
+**Multi-voice script route (22:20)**: owner found the single-voice demo badly paced and asked
+for the script route. `script.py` + `script` command + `convert --script` are built and
+tested (`tests/test_script.py`, 10 offline tests). On the demo chapter: 178 lines, 73 of them
+dialogue, every quote attributed, 28 s of LLM time with `ddgw/tinfoil/gpt-oss-120b` via
+OmniRoute; attribution checked by eye and correct (soldiers, Minotaur God, Lord Cui, Ji Ning).
+Multi-voice demo was being spoken on the laptop into
+`samples/multivoice/Desolate Era - demo.m4b` (log `/tmp/convert-mv.log`); per-line synthesis is
+slower than one voice (about 180 short requests), roughly 15 min for the 17-min chapter.
+Cast for the demo: `samples/Desolate Era - demo.cast.txt` (Lord of Cui Palace aliased to Lord Cui).
+OmniRoute key: `/home/buggyde/Projects/Side/sendsalot-audio/.omniroute-key`, passed with
+`LLM_API_KEY_FILE=...` (never print it).
+
 **Ollama phonon (abandoned on this laptop)**: what was tried
 (`BugBoxU26`, user `buggyde`, Intel Iris Xe graphics, no NVIDIA GPU, no admin access for the agent):
 
@@ -42,6 +54,9 @@ Waiting on the owner: favourite voice, and names/sounds that came out wrong.
   excerpts of three books and build small EPUBs locally for `sample`.
 
 Next steps:
+0. Owner compares `samples/multivoice/Desolate Era - demo.m4b` with the single-voice demo;
+   tune `INSIDE_PAUSE_MS`/`PARAGRAPH_END_MS` and voice pools from feedback. Multi-voice
+   synthesis speed could be improved by batching same-voice lines.
 1. Owner listens to the demo and samples; set the chosen voice as the default and fix names.
 2. Get full EPUBs onto the laptop (they're on Google Drive, account buggyde) and convert a
    real book; consider running long conversions overnight (whole books take days on CPU).
@@ -124,3 +139,17 @@ phonon can't run on the laptop (MLX needs NVIDIA). The owner had used Kokoro bef
 as the default; made Kokoro shared machine-wide (see Machine setup); made the demo audiobook and
 voice samples. An attempt to run Kokoro-FastAPI in Docker was blocked by a safety check
 (it would have left a third-party container running) and wasn't needed.
+
+### 22:20 Multi-voice script route
+Owner: single-voice audio "not well paced", asked what could turn books into audio scripts,
+pointed at OmniRoute (local OpenAI-compatible gateway, free models), then "go the script route".
+Model tests on a 15-paragraph excerpt: `auto/best-free` (served by nemotron) 162 s, good;
+`ddgw/tinfoil/gpt-oss-120b` 6 s, good; `ddgw/gpt-5.4-mini` 4 s but put Ji Ning's line on the
+narrator. First design let the model write the lines and checked them against the source:
+gpt-oss dropped dialogue tags ("Lord Cui said softly") and added "(sighs)", so 8+ paragraphs a
+piece failed and the slow fallback timed out. Redesigned: quotes are split by regex in code and
+the model only names speakers, so the text can't change; replies are small and fast. Pauses come
+from paragraph ends and trailing `…`/`—`; delivery words nudge Kokoro's speed (0.93-1.05).
+Also refactored `textprep.speech_text` into `spoken_titles` + `speakable` (output checked
+byte-identical on the demo against the old code). The full-book regression in TESTING.md was not
+re-run (no full EPUBs on the laptop or in the cloud workspace); the cleaning code is unchanged.

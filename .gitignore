@@ -7,6 +7,8 @@
 *.cleaned.txt
 *.check.txt
 *.fixes.txt
+*.cast.txt
+*.scripts/
 
 # Python
 __pycache__/

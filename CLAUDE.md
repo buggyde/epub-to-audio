@@ -24,6 +24,8 @@ Turns EPUBs into `.m4b` audiobooks with a local Ollama speech model. Owner: Rich
 | `textprep.py` | Reading the EPUB, cleaning rules, speakable text, chunk plan, fixes file, report checks |
 | `profiles.py` | Rule profiles (`general`, `translated`, `chinese`) and auto-detection |
 | `pinyin.py` | Chinese name detection and English respelling |
+| `script.py` | Multi-voice scripts: quote splitting, LLM speaker attribution, cast file, per-line plan |
+| `tests/` | Offline unit tests (`python -m unittest discover tests`), fake LLM, no books needed |
 | `audio.py` | Ollama speech requests, per-chapter AAC with pauses/trim/loudness, M4B assembly |
 
 ### Pipeline
@@ -38,6 +40,10 @@ Turns EPUBs into `.m4b` audiobooks with a local Ollama speech model. Owner: Rich
 4. `speech_text`: spoken titles, fixes-file respellings, dashes, broken characters, sound
    effects, numbers to words.
 5. `plan_speech`: chunks of ~1,200 chars at paragraph ends with pause markers.
+5b. With `--script` (`script.py`): `split_quotes` cuts paragraphs into narration/quote spans
+   (text never changes), the LLM names each quote's speaker (OmniRoute, free models, key from
+   env/key file), lines are cached in `<book>.scripts/`, voices in `<book>.cast.txt`, and
+   `plan_script` builds a per-line plan with a voice and speed per line.
 6. `audio.encode_chapter`: one ffmpeg filter graph per chapter (trim edges, pauses,
    loudnorm -18 LUFS) to `.m4a`; `build_m4b` joins chapters per part with chapter marks and cover.
 

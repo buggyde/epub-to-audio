@@ -263,6 +263,11 @@ def cast_path_for(args):
     return args.epub.with_name(f"{args.epub.stem}.cast.txt")
 
 
+def script_dir_for(args):
+    """Scripts live next to the EPUB, like the fixes and cast files, since you may edit them."""
+    return args.epub.with_name(f"{args.epub.stem}.scripts")
+
+
 def llm_models(args):
     return [args.llm_model] + [m for m in [args.llm_fallback] if m and m != args.llm_model]
 
@@ -274,7 +279,7 @@ def chapter_scripts(args, cleaned, numbers, narrator_voice):
     """
     client = script.llm_client(args.llm_url, args.llm_key_file)
     models = llm_models(args)
-    script_dir = (args.out_dir or args.epub.parent) / f"{args.epub.stem}.scripts"
+    script_dir = script_dir_for(args)
     cast_file = cast_path_for(args)
     cast = script.load_cast(cast_file)
     known = {name for key, (name, _) in cast.items() if name != script.NARRATOR}
@@ -302,7 +307,7 @@ def cmd_script(args):
     voice = args.voice or ENGINE_VOICES[args.engine][0]
     print(f"Scripting chapters {first}-{last} with {', '.join(llm_models(args))}")
     chapter_scripts(args, cleaned, range(first, last + 1), voice)
-    print(f"Scripts in {(args.out_dir or args.epub.parent) / (args.epub.stem + '.scripts')}; "
+    print(f"Scripts in {script_dir_for(args)}; "
           f"voices in {cast_path_for(args)}")
 
 

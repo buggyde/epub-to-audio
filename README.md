@@ -112,6 +112,32 @@ Podao =                # leave a word out
 Delete the file and run `check` again to re-detect the profile and regenerate suggestions.
 Changing it after a partial convert only re-speaks chapters whose text changed.
 
+## Multi-voice mode (scripts)
+
+`--script` gives each character their own voice. The book's words are never changed: the
+code splits every paragraph into narration and quoted speech itself, and an LLM is only asked
+**who says each quote** and how (calm, angry shout, whisper…). Lines then get their own voice,
+a small speed change for the delivery, and pauses at paragraph ends and after `…` or `—`.
+
+```bash
+# Optional: write the scripts and cast first, check them, then convert
+python3 epub2audiobook.py script  "Desolate Era.epub" --chapters 1-3
+python3 epub2audiobook.py convert "Desolate Era.epub" --chapters 1-3 --script
+```
+
+- **LLM**: any OpenAI-compatible endpoint; default OmniRoute at `http://127.0.0.1:20128/v1`
+  with the free `ddgw/tinfoil/gpt-oss-120b` (about 30 s per chapter), falling back to
+  `ddgw/claude-haiku-4-5`. Key from `$LLM_API_KEY` or a file in `$LLM_API_KEY_FILE` /
+  `--llm-key-file` (never put keys in code or commands). Change with `--llm-url`,
+  `--llm-model`, `--llm-fallback`.
+- **`<book>.cast.txt`** (next to the EPUB): `Speaker = voice`, filled in as new speakers
+  appear (men and women get different voice pools; the narrator's voice is never reused).
+  Edit freely. Two names for one character: `Lord of Cui Palace = Lord Cui`.
+- **`<book>.scripts/`**: one JSON file per chapter with every line's speaker, delivery and
+  pause. Cached, so re-running costs nothing; edit a line's `speaker` to fix a mistake.
+- Quotes the model can't place are read by the narrator. Only double quotes (“…” or "…")
+  are treated as speech.
+
 ## How the audio is made to sound natural
 
 - **Pauses**: 1.5 s after chapter and Book titles and at scene breaks, 0.45 s between chunks
@@ -126,7 +152,8 @@ you how long a whole book will take on your machine.
 ## Options
 
 `convert`: `--voice` (Kokoro: `bm_george` default, `bm_lewis`, `bf_emma`, `bf_isabella`, `af_heart`…), `--per-file N`, `--chapters 1-50`, `--title`,
-`--author`, `--keep-work`.
+`--author`, `--keep-work`, `--script` (multi-voice).
+`script` and `convert --script`: `--llm-url`, `--llm-model`, `--llm-fallback`, `--llm-key-file`.
 `sample`: `--voices bm_george,bf_emma`, `--chapter N`, `--chars 1500`.
 All commands: `--profile general|translated|chinese`, `--fixes FILE`.
 `convert` and `sample`: `--engine kokoro|ollama`, `--speed` (Kokoro), `--kokoro-model`,
