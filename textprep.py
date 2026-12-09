@@ -640,7 +640,9 @@ def chunk_text(text, limit=MAX_CHARS):
 # of a capitalised name carrying on the sentence: 'Aul? and Yavanna', 'Manw?,'. A real question mark
 # ends a sentence or a quotation ('faster?”', 'Who? He'), so those are left alone.
 # Each match ends with the broken '?': either just the '?' (between letters) or 'Name?' (end of a name).
-BROKEN_CHAR = re.compile(r"(?<=[A-Za-z])\?(?=[A-Za-z])|\b[A-Z][A-Za-z\-]*[a-z]\?(?=[,;:]|\s+[a-z])")
+# ('Where is Paul? she asked herself.' is a real question: unquoted thoughts, Dune.)
+BROKEN_CHAR = re.compile(r"(?<=[A-Za-z])\?(?=[A-Za-z])|\b[A-Z][A-Za-z\-]*[a-z]\?"
+                         r"(?=[,;:]|\s+(?!(?:he|she|they|i|we|you|it)\b)[a-z])")
 
 
 def drop_broken_chars(text):
