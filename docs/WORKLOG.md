@@ -105,6 +105,9 @@ narrated (their scripts weren't cached, as designed). Probe (`samples/model_prob
 pollinations nemotron-lightning 67 s. `--llm-fallback` is now a comma-separated list, default
 `claude-codex-free,auto/best-free`. Service restarted 07:10 with the new code; chapters 25-30
 re-scripted and re-spoken automatically (their plans changed, so their audio is remade).
+Also spotted: chapter marks showed respellings ("Qin Shing-shwen", "Moo-ee’s Doubts"). Now
+`Fixes.repair` applies only broken-character fixes (keys with `?`) to chapter marks; restarted
+again before part 1 (chapters 1-100) was assembled, so no finished file has the wrong titles.
 
 Next steps:
 0. Owner compares `samples/multivoice/Desolate Era - demo.m4b` with the single-voice demo;

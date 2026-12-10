@@ -24,6 +24,11 @@ class PacingTests(unittest.TestCase):
         self.assertTrue(all(len(p) <= tp.MAX_CHARS for p in pieces))
         self.assertEqual(" ".join(pieces), sentence)
 
+    def test_chapter_marks_repair_but_dont_respell(self):
+        fixes = tp.Fixes(say_as={"F?anor": "Fëanor", "Xingxuan": "Shing-shwen"})
+        self.assertEqual(fixes.repair("Of F?anor and Qin Xingxuan"), "Of Fëanor and Qin Xingxuan")
+        self.assertEqual(fixes.say("Of F?anor and Qin Xingxuan"), "Of Fëanor and Qin Shing-shwen")
+
     def test_plan_speech_paragraphs_and_scenes(self):
         text = f"Title\n\n{tp.SCENE_BREAK}\n\nOne. Two.\n\nThree."
         self.assertEqual(tp.plan_speech(text), ["Title", tp.SCENE_PAUSE_MS, "One.", tp.SENTENCE_PAUSE_MS, "Two.",

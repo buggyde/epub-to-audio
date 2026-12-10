@@ -749,6 +749,13 @@ class Fixes:
             return text
         return re.sub(r"  +", " ", self._pattern.sub(lambda m: self.say_as[m[0]], text))
 
+    def repair(self, text):
+        """Fix only broken characters ('F?anor' -> 'Fëanor'), for text people read, such as chapter
+        marks; pronunciation respellings ('Xingxuan = Shing-shwen') are for the voice only."""
+        if not self._pattern:
+            return text
+        return self._pattern.sub(lambda m: self.say_as[m[0]] if "?" in m[0] else m[0], text)
+
 
 def load_fixes(path):
     """Parse a fixes file ('@profile name', 'Name = Say-as', '! pattern' and '!! pattern' lines)."""

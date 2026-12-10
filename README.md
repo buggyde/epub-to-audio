@@ -96,7 +96,8 @@ Xingxuan becomes Shing-shwen). Western-style names that happen to look like piny
 Cena) and common English words are left alone.
 
 Everything removed is listed in the check report. Chapter marks in the audiobook use the cleaned-up
-titles, with fixes-file spellings applied.
+titles with broken characters repaired from the fixes file (`F?anor` shows as Fëanor); name
+respellings are only spoken, never shown (the player shows "Qin Xingxuan", not "Qin Shing-shwen").
 
 ## The fixes file
 

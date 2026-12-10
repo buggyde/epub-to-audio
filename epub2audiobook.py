@@ -482,7 +482,8 @@ def cmd_convert(args):
 
         files, marks = [], []
         for number in range(lo, hi + 1):
-            chapter_title = fixes.say(textprep.full_title(cleaned[number]))   # cleaned: fuller titles, names fixed
+            # what the player shows: the fuller cleaned title, broken characters repaired, not respelled
+            chapter_title = fixes.repair(textprep.full_title(cleaned[number]))
             print(f"  [{number}/{len(chapters)}] {chapter_title[:60]}", flush=True)
             t0 = time.monotonic()
             files.append(speak_chapter(speak_all, engine_id, args, number, chapter_plan(number), work_dir))
