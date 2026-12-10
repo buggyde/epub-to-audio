@@ -284,7 +284,9 @@ def script_dir_for(args):
 
 
 def llm_models(args):
-    return [args.llm_model] + [m for m in [args.llm_fallback] if m and m != args.llm_model]
+    """The script model, then each fallback (comma-separated), without repeats."""
+    fallbacks = [m.strip() for m in (args.llm_fallback or "").split(",") if m.strip()]
+    return list(dict.fromkeys([args.llm_model, *fallbacks]))
 
 
 def chapter_scripts(args, cleaned, numbers, narrator_voice):
@@ -546,8 +548,9 @@ def parse_args():
                             f"else OmniRoute at {script.DEFAULT_LLM_URL})")
         p.add_argument("--llm-model", default=os.environ.get("LLM_MODEL", script.DEFAULT_LLM_MODEL),
                        help=f"model that writes scripts (default: $LLM_MODEL, else {script.DEFAULT_LLM_MODEL})")
-        p.add_argument("--llm-fallback", default=os.environ.get("LLM_FALLBACK_MODEL", script.FALLBACK_LLM_MODEL),
-                       help=f"model to try when the first fails (default {script.FALLBACK_LLM_MODEL}; '' for none)")
+        p.add_argument("--llm-fallback", default=os.environ.get("LLM_FALLBACK_MODELS", script.FALLBACK_LLM_MODELS),
+                       help="models to try in turn when the first fails, comma-separated; best from other "
+                            f"providers (default: $LLM_FALLBACK_MODELS, else {script.FALLBACK_LLM_MODELS}; '' for none)")
         p.add_argument("--llm-key-file", default=os.environ.get("LLM_API_KEY_FILE"),
                        help="file holding the API key (default: $LLM_API_KEY_FILE; or set $LLM_API_KEY)")
         p.add_argument("--cast", type=Path,

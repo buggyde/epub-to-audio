@@ -97,6 +97,15 @@ service `audiobook-martial-world` (nice 10, restarts after a crash and resumes; 
 - Code changes from this run: `pronounce` now skips English words, plurals and compounds, and
   pinyin names in Chinese books (first pass suggested Elysium = Ee-ly-zhum etc.).
 
+**Martial World run, morning check (07:00)**: only 30 chapters in 7.5 h. From about 01:45 the
+ddgw gateway rate-limited every ddgw model (429 "Failed to acquire VQD token"), so the primary
+and its ddgw fallback failed together; chapters 25-30 waited up to 57 min each and came out
+narrated (their scripts weren't cached, as designed). Probe (`samples/model_probe.py`):
+`claude-codex-free` 1.9 s and `auto/best-free` 2.4 s answered correctly; `unc/...Qwen` needs a key,
+pollinations nemotron-lightning 67 s. `--llm-fallback` is now a comma-separated list, default
+`claude-codex-free,auto/best-free`. Service restarted 07:10 with the new code; chapters 25-30
+re-scripted and re-spoken automatically (their plans changed, so their audio is remade).
+
 Next steps:
 0. Owner compares `samples/multivoice/Desolate Era - demo.m4b` with the single-voice demo;
    tune `INSIDE_PAUSE_MS`/`PARAGRAPH_END_MS`, the sentence pauses in textprep and `--speed`

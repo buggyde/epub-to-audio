@@ -32,7 +32,9 @@ DEFAULT_PAUSE_MS = 350
 
 DEFAULT_LLM_URL = "http://127.0.0.1:20128/v1"     # OmniRoute
 DEFAULT_LLM_MODEL = "ddgw/tinfoil/gpt-oss-120b"   # free; fast with good speaker attribution (see WORKLOG)
-FALLBACK_LLM_MODEL = "ddgw/claude-haiku-4-5"
+# Fallbacks from other providers: on the Martial World run (2026-12-10) the ddgw gateway rate-limited
+# every ddgw model at once for hours, so a ddgw fallback didn't help. Both answered in ~2 s, correctly.
+FALLBACK_LLM_MODELS = "claude-codex-free,auto/best-free"
 
 PROMPT = """Below are numbered paragraphs from a novel. Each piece of quoted speech is marked
 with an id like <q7> just before it. For every marked quote, say who speaks it.

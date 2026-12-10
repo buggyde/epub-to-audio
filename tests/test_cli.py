@@ -14,6 +14,11 @@ from test_script import FakeClient   # noqa: E402
 
 
 class CastTests(unittest.TestCase):
+    def test_fallback_models_list(self):
+        args = SimpleNamespace(llm_model="a", llm_fallback=" b, a,c ,")
+        self.assertEqual(cli.llm_models(args), ["a", "b", "c"])
+        self.assertEqual(cli.llm_models(SimpleNamespace(llm_model="a", llm_fallback="")), ["a"])
+
     def test_series_cast_is_shared_when_present(self):
         with tempfile.TemporaryDirectory() as tmp:
             book = Path(tmp) / "Martial Peak 2.epub"

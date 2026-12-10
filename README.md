@@ -126,10 +126,11 @@ python3 epub2audiobook.py convert "Desolate Era.epub" --chapters 1-3 --script
 ```
 
 - **LLM**: any OpenAI-compatible endpoint; default OmniRoute at `http://127.0.0.1:20128/v1`
-  with the free `ddgw/tinfoil/gpt-oss-120b` (about 30 s per chapter), falling back to
-  `ddgw/claude-haiku-4-5`. Key from `$LLM_API_KEY` or a file in `$LLM_API_KEY_FILE` /
+  with the free `ddgw/tinfoil/gpt-oss-120b` (about 30 s per chapter), falling back in turn to
+  `claude-codex-free` and `auto/best-free` (other providers, so one gateway's rate limit can't
+  stall a book). Key from `$LLM_API_KEY` or a file in `$LLM_API_KEY_FILE` /
   `--llm-key-file` (never put keys in code or commands). Change with `--llm-url`,
-  `--llm-model`, `--llm-fallback`.
+  `--llm-model`, `--llm-fallback` (comma-separated list).
 - **`<book>.cast.txt`** (next to the EPUB): `Speaker = voice`, filled in as new speakers
   appear (men and women get different voice pools; the narrator's voice is never reused).
   Edit freely. Two names for one character: `Lord of Cui Palace = Lord Cui`.
