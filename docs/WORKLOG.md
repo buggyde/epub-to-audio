@@ -109,6 +109,24 @@ Also spotted: chapter marks showed respellings ("Qin Shing-shwen", "Moo-ee’s D
 `Fixes.repair` applies only broken-character fixes (keys with `?`) to chapter marks; restarted
 again before part 1 (chapters 1-100) was assembled, so no finished file has the wrong titles.
 
+**Expressive voices (07:30-08:00)**: owner: voices "plain and emotionless"; full run stopped at
+chapter 29 (`systemctl --user stop audiobook-martial-world`; the 29 chapter .m4a are kept in
+`Martial World.work/`); work limited to chapter 1 until an engine is chosen. Kokoro has no
+emotion control. Options tested on the laptop (no NVIDIA GPU):
+- Chatterbox (MIT, Resemble AI) in its own venv `~/.local/share/chatterbox/venv` (Python 3.11
+  via uv, CPU torch, `setuptools<81` needed for its watermarker): 7.4 s of speech in 63 s
+  (about 0.12x real time), so dialogue-only for a whole book would take weeks. `nano=True` turbo
+  isn't in the released package.
+- Gemini `gemini-3.1-flash-tts-preview` (google-genai, `api_version="v1beta"` needed): 6.8 s
+  in 4.3 s, audio tags like `[angry, shouting]`. Free tier: 3 requests/minute per model.
+  Key in `~/.config/gemini-key` (mode 600), passed as GEMINI_API_KEY, never printed.
+- Comparison of chapter 1 in `~/Audiobooks/Martial World/compare/` (A Kokoro only, B Kokoro +
+  Chatterbox dialogue, C Kokoro + Gemini dialogue, D Gemini only), made by
+  `samples/compare_engines.py` (test only, not in the repo). Log `/tmp/compare.log`.
+- Cast file problems seen: LLM typo names got their own voice ('Lin Xiaododng'); now
+  `misspelt_names` aliases a one-letter typo of a Chinese name when the odd word isn't valid
+  pinyin. Kokoro's 11 male voices start repeating by the 12th male character (still open).
+
 Next steps:
 0. Owner compares `samples/multivoice/Desolate Era - demo.m4b` with the single-voice demo;
    tune `INSIDE_PAUSE_MS`/`PARAGRAPH_END_MS`, the sentence pauses in textprep and `--speed`

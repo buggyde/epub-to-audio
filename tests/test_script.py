@@ -143,6 +143,11 @@ class ScriptTests(unittest.TestCase):
         self.assertEqual(script.identify_new_speakers(FakeClient(RuntimeError("down")), ["m"], ["A"], {"B"}, []),
                          ({}, {}))
 
+    def test_misspelt_chinese_names_are_aliases(self):
+        found = script.misspelt_names(["Lin Xiaododng", "Qin Xinghuan", "Lin Ming", "Tian Mingzii"],
+                                      ["Lin Xiaodong", "Qin Xingxuan", "Lin Ming", "Tian Mingzi"])
+        self.assertEqual(found, {"Lin Xiaododng": "Lin Xiaodong", "Tian Mingzii": "Tian Mingzi"})
+
     def test_gender_by_name_then_majority(self):
         lines = [{"speaker": "Yu Wei", "gender": "unknown"}, {"speaker": "Yu Wei", "gender": "female"},
                  {"speaker": "Yu Wei", "gender": "female"}, {"speaker": "Yu Wei", "gender": "male"},

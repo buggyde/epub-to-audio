@@ -330,8 +330,11 @@ def keep_voices(client, models, cast, cast_file, lines, narrator_voice):
                              and script.speaker_key(line["speaker"]) not in cast
                              and not line["speaker"].startswith("Unknown")))
     known = {name for name, _ in cast.values() if name != script.NARRATOR and not name.startswith("Unknown")}
+    typos = script.misspelt_names(new, known | set(new))   # 'Lin Xiaododng' is Lin Xiaodong
+    new = [name for name in new if name not in typos]
     asked = [name for name in new if known or len(new) > 1 or genders.get(name) == "unknown"]
     aliases, llm_genders = script.identify_new_speakers(client, models, asked, known, lines)
+    aliases = {**typos, **aliases}
     for name, gender in llm_genders.items():
         if genders.get(name, "unknown") == "unknown":
             genders[name] = gender

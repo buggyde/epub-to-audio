@@ -17,6 +17,7 @@ from collections import Counter
 from pathlib import Path
 
 import audio
+import pinyin
 import textprep
 
 NARRATOR = "NARRATOR"
@@ -422,6 +423,39 @@ def append_cast(path, rows):
 
 
 # ---------- Same character, another name ----------
+
+def one_edit_apart(a, b):
+    """True when b is a with one letter added, dropped or changed."""
+    if a == b or abs(len(a) - len(b)) > 1:
+        return False
+    i = 0
+    while i < min(len(a), len(b)) and a[i] == b[i]:
+        i += 1
+    return a[i + 1:] == b[i + 1:] or a[i:] == b[i + 1:] or a[i + 1:] == b[i:]
+
+
+def misspelt_names(new_names, earlier_names):
+    """{new name: earlier name} for new names that are a typo of an earlier Chinese name.
+
+    Seen in Martial World: the LLM wrote 'Lin Xiaododng' for Lin Xiaodong. A name counts as a
+    typo when one word is one letter off the earlier name's word and is not valid pinyin while
+    the earlier word is. Real look-alike names ('Xinghuan', 'Xingxuan') are both valid pinyin,
+    so they are left to the LLM.
+    """
+    found = {}
+    for new in new_names:
+        for old in earlier_names:
+            a, b = old.split(), new.split()
+            if len(a) != len(b) or new == old:
+                continue
+            differ = [(x, y) for x, y in zip(a, b) if x.lower() != y.lower()]
+            if (len(differ) == 1 and one_edit_apart(differ[0][0].lower(), differ[0][1].lower())
+                    and pinyin.segment_pinyin(differ[0][0].lower())
+                    and not pinyin.segment_pinyin(differ[0][1].lower())):
+                found[new] = old
+                break
+    return found
+
 
 IDENTIFY_PROMPT = """These speaker names are in an audiobook of a novel, earliest first:
 {known}
