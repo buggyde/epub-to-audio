@@ -176,6 +176,29 @@ Gemini (`google.colab.ai`, free with Colab Pro, no key). The notebook
 uploads, and converts chapters 1-50. In Colab, run the converter inside the notebook (as the
 notebook does), not with `!python`: Colab's built-in models only answer the notebook itself.
 
+## Listening check, subtitles and read-along text (GPU)
+
+```bash
+python3 epub2audiobook.py listen  "Martial World.epub" --script --dialogue-engine chatterbox
+python3 epub2audiobook.py package "Martial World.epub" --author "Cocooned Cow" --translator hyorinmaru
+```
+
+`listen` has Whisper (faster-whisper, `--whisper-model distil-large-v3`) transcribe each finished
+part and lines its words up with what each sentence was meant to say. Next to each part it writes:
+- `*.listening.txt`: sentences to listen to again: 3+ words and under half of them heard
+  (Chatterbox lines: under 70%), with the time, the voice, what was meant and what was heard;
+- `*.vtt`: subtitles, one per sentence, in the book's spelling (VLC and some players show them);
+- `*.txt`: the text as read;
+- `* - read-along.epub`: an EPUB 3 with the audiobook inside, whose text is highlighted sentence
+  by sentence as it plays (media overlays: Thorium Reader, Apple Books and others).
+
+`package` copies each finished part to `<library>/<Author>/<Series>/Part 01 - Chapters 1-100/`
+with full details in the file (title, author, narrator, series and part number, description,
+year), `metadata.opf`, `desc.txt`, `reader.txt`, the cover, `Characters.txt` (every speaker,
+their voice, lines and chapters) and the `listen` files: the layout Audiobookshelf reads.
+`convert` writes the same details into new parts (`--author`, `--narrator`, `--series`,
+`--description`, `--year`, `--translator`).
+
 ## Names the voice gets wrong
 
 ```bash

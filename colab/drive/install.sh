@@ -1,5 +1,5 @@
 set -e
-pip install -q chatterbox-tts kokoro-onnx ebooklib beautifulsoup4 lxml num2words openai wordfreq soundfile
+pip install -q chatterbox-tts kokoro-onnx faster-whisper ebooklib beautifulsoup4 lxml num2words openai wordfreq soundfile
 # Colab's torchvision clashes with the torch Chatterbox pins; kokoro-onnx pulls the CPU onnxruntime
 pip uninstall -y -q torchvision onnxruntime onnxruntime-gpu || true
 pip install -q onnxruntime-gpu

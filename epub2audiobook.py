@@ -26,6 +26,7 @@ from ebooklib import epub
 import audio
 import pinyin
 import profiles
+import listen
 import package
 import pronounce
 import script
@@ -500,12 +501,7 @@ def cmd_convert(args):
           + (", emotional dialogue by Chatterbox" if expressive else ""))
 
     def chapter_plan(number):
-        if not args.script:
-            return one_voice_plan(args, texts[number])
-        scripts, cast = chapter_scripts(args, cleaned, [number], args.voice)
-        titles = textprep.spoken_titles(cleaned[number], starts[number - 1])
-        return script.plan_script(scripts[number], cast, [textprep.speakable(t, fixes) for t in titles], fixes,
-                                  args.speed, expressive)
+        return plan_chapter(args, number, cleaned, starts, texts, fixes, expressive)
 
     started, chars_done, chars_left = time.monotonic(), 0, sum(map(len, texts.values()))
     for part in range((first - 1) // args.per_file + 1, (last - 1) // args.per_file + 2):
@@ -546,6 +542,17 @@ def cmd_convert(args):
         shutil.rmtree(work_dir)
 
 
+def plan_chapter(args, number, cleaned, starts, texts, fixes, expressive):
+    """The plan convert speaks for chapter `number`: one voice, or the cast's voices with --script
+    (scripts and cast come from their caches, so rebuilding a plan later gives the same plan)."""
+    if not args.script:
+        return one_voice_plan(args, texts[number])
+    scripts, cast = chapter_scripts(args, cleaned, [number], args.voice)
+    titles = textprep.spoken_titles(cleaned[number], starts[number - 1])
+    return script.plan_script(scripts[number], cast, [textprep.speakable(t, fixes) for t in titles], fixes,
+                              args.speed, expressive)
+
+
 def book_info(args, title, author):
     """What the audiobook says about itself: the EPUB's title and author unless given on the command line."""
     return package.BookInfo(title=args.title or title, author=args.author or author or "Unknown",
@@ -571,10 +578,54 @@ def cmd_package(args):
         name = package.safe_name(f"{info.title} - {package.part_label(part, part_count, first, last)}") + ".m4b"
         out = package.copy_into_library(m4b, folder, package.book_tags(info, part, part_count, first, last), name)
         package.write_side_files(folder, info, part, part_count, textprep.cover_image(book))
+        for extra in (".listening.txt", ".vtt", ".txt", " - read-along.epub"):   # from `listen`, if run
+            source = Path(f"{m4b.with_suffix('')}{extra}")
+            if source.exists():
+                shutil.copy(source, folder / f"{out.stem}{extra}")
         if cast_file.exists():
             rows = script.cast_summary(script.load_cast(cast_file), script_dir, range(first, last + 1))
             (folder / "Characters.txt").write_text(script.format_cast_summary(rows), encoding="utf-8")
         print(f"{out}")
+
+
+def cmd_listen(args):
+    """Transcribe finished parts, flag sentences that came out wrong, and write subtitles, plain
+    text and a read-along EPUB next to each part."""
+    require_ffmpeg()
+    book, title, author, chapters, _, fixes, profile = prepare(args)
+    info = book_info(args, title, author)
+    out_dir = args.out_dir or args.epub.parent
+    parts = package.find_parts(out_dir, args.epub.stem)
+    if args.part:
+        parts = {args.part: parts[args.part]} if args.part in parts else {}
+    if not parts:
+        sys.exit(f"No finished parts of {args.epub.stem} in {out_dir}")
+    args.voice = args.voice or ENGINE_VOICES["kokoro"][0]
+    starts = textprep.section_starts(chapters)
+    model = listen.load_model(args.whisper_model, args.device)
+    for part, m4b in parts.items():
+        first = (part - 1) * args.per_file + 1
+        marks = listen.chapter_marks(m4b)
+        numbers = range(first, first + len(marks))
+        cleaned = {n: textprep.clean_chapter(chapters[n - 1], profile, fixes.drops) for n in numbers}
+        texts = {n: textprep.speech_text(cleaned[n], fixes, starts[n - 1]) for n in numbers}
+        done = []
+        for (mark, start, end), number in zip(marks, numbers):
+            plan = plan_chapter(args, number, cleaned, starts, texts, fixes, args.dialogue_engine == "chatterbox")
+            sentences = listen.align(listen.plan_sentences(plan), listen.transcribe(model, m4b, start, end),
+                                     start, end)
+            for sentence in sentences:
+                sentence.display = listen.display_text(sentence.text, fixes)
+            done.append(listen.Chapter(mark, start, end, sentences))
+            flags = sum(listen.flagged(s) for s in sentences)
+            print(f"  [{number}] {mark[:50]}: {len(sentences)} sentences, {flags} to listen to", flush=True)
+        base = m4b.with_suffix("")
+        Path(f"{base}.listening.txt").write_text(listen.report_text(m4b.name, done), encoding="utf-8")
+        Path(f"{base}.vtt").write_text(listen.vtt_text(done), encoding="utf-8")
+        Path(f"{base}.txt").write_text(listen.plain_text(done), encoding="utf-8")
+        listen.write_readalong_epub(Path(f"{base} - read-along.epub"), m4b.stem, info.author, done, m4b,
+                                    textprep.cover_image(book))
+        print(f"Wrote {base}.listening.txt, .vtt, .txt and - read-along.epub")
 
 
 # ---------- CLI ----------
@@ -680,6 +731,21 @@ def parse_args():
     pack.add_argument("--library", type=Path, help="library folder (default: <out-dir>/Library)")
     pack.add_argument("--cast", type=Path, help="cast file, for the character list (default: as convert)")
 
+    lis = sub.add_parser("listen", help="listening check of finished parts (Whisper, GPU): flags sentences "
+                                        "that came out wrong; writes subtitles, text and a read-along EPUB")
+    add_common(lis)
+    add_details(lis)
+    add_llm(lis)
+    lis.add_argument("--out-dir", type=Path, help="where the finished parts are (default: next to the EPUB)")
+    lis.add_argument("--part", type=int, help="only this part number")
+    lis.add_argument("--script", action="store_true", help="the parts were made with --script (as convert)")
+    lis.add_argument("--dialogue-engine", choices=["kokoro", "chatterbox"], default="kokoro",
+                     help="as given to convert, so expressive lines are recognised")
+    lis.add_argument("--voice", help="as given to convert")
+    lis.add_argument("--speed", type=float, default=0.95, help="as given to convert")
+    lis.add_argument("--whisper-model", default="distil-large-v3", help="faster-whisper model (default distil-large-v3)")
+    lis.add_argument("--device", default="cuda", help="cuda (GPU) or cpu")
+
     sample = sub.add_parser("sample", help="speak the same short passage in each voice, to compare them")
     add_common(sample)
     add_speech(sample)
@@ -701,7 +767,8 @@ def parse_args():
 def main():
     args = parse_args()
     {"check": cmd_check, "convert": cmd_convert, "sample": cmd_sample, "script": cmd_script,
-     "pronounce": cmd_pronounce, "package": cmd_package}[args.command](args)
+     "pronounce": cmd_pronounce, "package": cmd_package,
+     "listen": cmd_listen}[args.command](args)
 
 
 if __name__ == "__main__":

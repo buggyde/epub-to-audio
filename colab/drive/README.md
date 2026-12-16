@@ -16,5 +16,7 @@ Sentence-sized speech pieces stay on Colab's disk (`--chunk-dir /content/chunks`
 6. `%run -i /content/review.py`: every speaker with voice, gender and line count; fix with
    `set_voice("Name", "bf_emma")` or an alias `set_voice("Name", "Other Name")`.
 7. `%run -i /content/convert.py`: speaks the chapters into Drive; re-running resumes.
+8. `%run -i /content/finish.py`: listening check (flagged lines in `*.listening.txt`), subtitles
+   (`.vtt`), plain text, read-along EPUB, then the part with full details in `Audiobooks/Library`.
 
 `setup.py` holds the book's name and the EPUB's SHA-256; change both for another book.
