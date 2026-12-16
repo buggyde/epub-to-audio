@@ -195,6 +195,10 @@ sometimes wrong (Húrin → "Hérin") and are marked `(guessed)` for review.
   hundred"; respelled names like "Shing-shwen" can't be written back). Fixed: digits become words,
   respelling words are not counted. Real problems seen: short Chatterbox exclamations cut short
   ("We are leaving!" -> "We are", "Tie him up!" -> "up").
+- Re-run with the fix (16:04): 25 of 13,623 sentences flagged (12 Chatterbox, 13 Kokoro). Real
+  ones: short Chatterbox exclamations losing a word at the start or end ("Very good indeed!" ->
+  "good indeed", "Wang Yanfeng lost!" -> "lost"), a few Kokoro lines dropping a name at the
+  start, and sound effects ("Tsee Tsee Tsee!", "Cha cha cha!") that Whisper doesn't write down.
 - Not built yet: automatic re-speaking of flagged lines; livelier narration (parked by the owner).
 
 ## History
