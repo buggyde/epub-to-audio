@@ -4,6 +4,28 @@ Newest status first, then history. Times are UTC on 2026-12-09.
 
 ## Current status and next steps
 
+**2026-12-16: emotional dialogue pilot on Colab (Martial World chapters 1-50).** The owner
+found Kokoro "lifeless" and, after the engine comparison (Kokoro / Chatterbox / Gemini) and a
+cost estimate (Martial World is 2,276 chapters, about 530 h of audio, 19% dialogue), chose a
+pilot: Kokoro narrates, Chatterbox speaks emotional quotes, on the owner's Colab Pro GPU.
+- New: `convert --dialogue-engine chatterbox` (`script.delivery_exaggeration`, expressive
+  voices `cb:<kokoro voice>:<exaggeration>` in the plan, `audio.ChatterboxSpeaker`,
+  `epub2audiobook.with_expressive_dialogue`). Each character's reference clip is their own
+  Kokoro voice reading `audio.REFERENCE_TEXT`, so voices persist from the cast file.
+  `--kokoro-device cuda` (onnxruntime-gpu, `preload_dlls`), `--llm-url colab`
+  (`script.ColabChat` over `google.colab.ai`; works only in the notebook's own process, not
+  `!python`). 37 offline tests pass. Notebook: `colab/Martial World pilot.ipynb` (built by
+  `colab/make_pilot_notebook.py`).
+- Colab findings: Chatterbox pins torch 2.6, so Colab's torchvision must be uninstalled and the
+  session restarted; kokoro-onnx pulls CPU onnxruntime, so it is swapped for onnxruntime-gpu
+  (Kokoro then reports `CUDAExecutionProvider`). Chatterbox on a T4: about 1x real time.
+  Colab models seen: gemini-3.1-pro-preview, 3.5-flash-lite, 3.6-flash, 3.8-flash.
+  The in-cell `files.upload()` widget sits in an iframe the browser agent can't reach; the
+  Files panel upload works. The EPUB (12.3 MB) was split in two for the 10 MB upload limit.
+- Chapter 1 (scripted in 30 s by gemini-3.6-flash, 18 of 54 lines dialogue) took 4.1 min
+  including the Chatterbox download and came out at 11 min 15 s (the Kokoro-only version was
+  11 min 16 s). Chapters 1-50 started at 06:17 UTC.
+
 **Code**: `check`, `sample` and `convert` all work and are tested on 8 books (see
 `docs/TESTING.md`). Everything is on `staging`; `main` was fast-forwarded to `staging` at 23:20 on the owner's request (commit 1043a8d).
 

@@ -27,6 +27,7 @@ Turns EPUBs into `.m4b` audiobooks with a local Ollama speech model. Owner: Rich
 | `pronounce.py` | `pronounce` command: LLM respellings for unusual names, appended to the fixes file |
 | `script.py` | Multi-voice scripts: quote splitting, LLM speaker attribution, cast file, per-line plan |
 | `tests/` | Offline unit tests (`python -m unittest discover tests`), fake LLM, no books needed |
+| `colab/` | Colab notebook (and its generator) for GPU runs: Kokoro on CUDA, Chatterbox dialogue, Colab's built-in LLM |
 | `audio.py` | Ollama speech requests, per-chapter AAC with pauses/trim/loudness, M4B assembly |
 
 ### Pipeline
@@ -52,6 +53,9 @@ Turns EPUBs into `.m4b` audiobooks with a local Ollama speech model. Owner: Rich
    changing them; `series.cast.txt` in the book's folder is shared by a series.
 5c. Speaking: `render_plan` collects every missing sentence and `audio.KokoroPool` speaks them
    in parallel (3 processes x 3 threads by default).
+5d. With `--dialogue-engine chatterbox`: quotes whose delivery shows emotion get the voice
+   `cb:<kokoro voice>:<exaggeration>`; `with_expressive_dialogue` sends them to
+   `audio.ChatterboxSpeaker` (GPU) with the character's Kokoro voice as the reference clip.
 6. `audio.encode_chapter`: one ffmpeg filter graph per chapter (trim edges, pauses,
    loudnorm -18 LUFS) to `.m4a`; `build_m4b` joins chapters per part with chapter marks and cover.
 

@@ -154,6 +154,24 @@ python3 epub2audiobook.py convert "Desolate Era.epub" --chapters 1-3 --script
 - Quotes the model can't place are read by the narrator. Only double quotes (“…” or "…")
   are treated as speech.
 
+### Emotional dialogue (Chatterbox, needs an NVIDIA GPU)
+
+Kokoro reads everything flatly. With `--dialogue-engine chatterbox`, a quote whose delivery
+shows feeling is spoken by [Chatterbox](https://github.com/resemble-ai/chatterbox) instead:
+shouting, rage → strong (exaggeration 0.9); laughing, mocking, panic, cold threat → lively
+(0.75); sobbing, whispering, pleading, fear → tender (0.7). Calm quotes and all narration stay
+with Kokoro. Chatterbox copies a voice from a short clip, so each character's clip is their own
+Kokoro voice (from the cast file) reading a neutral passage: characters keep their voice and
+gain the emotion. The clips are kept in `<book>.work/voices/`.
+
+On a laptop CPU Chatterbox manages about 0.12x real time, so run it on a GPU, e.g. Colab
+(a T4 managed about 1x real time). `--kokoro-device cuda` puts Kokoro on the GPU too
+(needs `onnxruntime-gpu`), and `--llm-url colab` writes the scripts with Colab's built-in
+Gemini (`google.colab.ai`, free with Colab Pro, no key). The notebook
+`colab/Martial World pilot.ipynb` installs everything, takes the code, fixes file and EPUB as
+uploads, and converts chapters 1-50. In Colab, run the converter inside the notebook (as the
+notebook does), not with `!python`: Colab's built-in models only answer the notebook itself.
+
 ## Names the voice gets wrong
 
 ```bash
@@ -183,13 +201,14 @@ you how long a whole book will take on your machine.
 ## Options
 
 `convert`: `--voice` (Kokoro: `bm_george` default, `bm_lewis`, `bf_emma`, `bf_isabella`, `af_heart`…), `--per-file N`, `--chapters 1-50`, `--title`,
-`--author`, `--keep-work`, `--script` (multi-voice).
+`--author`, `--keep-work`, `--script` (multi-voice), `--dialogue-engine chatterbox` (emotional
+quotes by Chatterbox, GPU), `--chatterbox-device cuda`.
 `script`, `pronounce` and `convert --script`: `--llm-url`, `--llm-model`, `--llm-fallback`,
 `--llm-key-file`; `script` and `convert --script`: `--cast FILE`.
 `sample`: `--voices bm_george,bf_emma`, `--chapter N`, `--chars 1500`.
 All commands: `--profile general|translated|chinese`, `--fixes FILE`.
 `convert` and `sample`: `--engine kokoro|ollama`, `--speed 0.95` (Kokoro), `--workers 3`,
-`--threads 3`, `--kokoro-model`, `--kokoro-voices`, `--model` and `--host` (Ollama),
+`--threads 3`, `--kokoro-model`, `--kokoro-voices`, `--kokoro-device cpu|cuda`, `--model` and `--host` (Ollama),
 `--bitrate 64k`, `--out-dir`.
 
 ## Adding rules for a new kind of book
