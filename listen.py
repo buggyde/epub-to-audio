@@ -46,8 +46,22 @@ class Chapter:
 
 
 def tokens(text):
-    """Lower-case words for comparing what was meant with what was heard ('Lin’s' -> 'lins')."""
-    return re.findall(r"[a-z0-9]+", text.lower().replace("’", "").replace("'", ""))
+    """Lower-case words for comparing what was meant with what was heard ('Lin’s' -> 'lins');
+    numbers the recogniser wrote as digits become words, as the plan has them ('800' -> 'eight hundred')."""
+    from num2words import num2words
+    words = []
+    for word in re.findall(r"[a-z0-9]+(?:,\d{3})*", text.lower().replace("’", "").replace("'", "")):
+        if word[0].isdigit() and word.replace(",", "").isdigit():
+            words += re.findall(r"[a-z]+", num2words(int(word.replace(",", ""))))
+        else:
+            words.append(word)
+    return words
+
+
+def respelling_tokens(fixes):
+    """Words of the fixes file's respellings ('Shing-shwen' -> shing, shwen): made-up spellings the
+    recogniser can't write back, so they don't count against a sentence."""
+    return {word for said in fixes.say_as.values() for word in tokens(said or "")}
 
 
 def plan_sentences(plan):
@@ -64,11 +78,12 @@ def plan_sentences(plan):
     return sentences
 
 
-def align(sentences, heard, chapter_start=0.0, chapter_end=None):
+def align(sentences, heard, chapter_start=0.0, chapter_end=None, ignore=frozenset()):
     """Fill in each sentence's start, end and share of words heard, from `heard` [(word, start, end)].
 
     Uses difflib to match the expected words to the recognised ones; sentences with no word matched
     get times between their neighbours, so every sentence has a time and times never go backwards.
+    Words in `ignore` (respelled names) are not counted when working out the share heard.
     """
     expected, owner = [], []
     for i, sentence in enumerate(sentences):
@@ -84,12 +99,12 @@ def align(sentences, heard, chapter_start=0.0, chapter_end=None):
     for block in difflib.SequenceMatcher(None, expected, got, autojunk=False).get_matching_blocks():
         for k in range(block.size):
             matched[block.a + k] = got_index[block.b + k]
-    counts = [0] * len(sentences)
     for i, sentence in enumerate(sentences):
-        hits = [matched[k] for k in range(len(expected)) if owner[k] == i and k in matched]
-        total = len(tokens(sentence.text))
-        sentence.heard = len(hits) / total if total else 1.0
-        counts[i] = total
+        mine = [k for k in range(len(expected)) if owner[k] == i]
+        hits = [matched[k] for k in mine if k in matched]
+        counted = [k for k in mine if expected[k] not in ignore]
+        total = len(counted)
+        sentence.heard = sum(k in matched for k in counted) / total if total else 1.0
         if hits:
             sentence.start, sentence.end = heard[min(hits)][1], heard[max(hits)][2]
             sentence.heard_text = " ".join(w for w, s, e in heard if s >= sentence.start - 0.01
@@ -111,9 +126,9 @@ def fill_gaps(sentences, chapter_start, chapter_end):
         previous_end = sentence.end
 
 
-def flagged(sentence):
+def flagged(sentence, ignore=frozenset()):
     """Whether a sentence should be listened to: too few of its words were heard."""
-    if len(tokens(sentence.text)) < 3:
+    if len([w for w in tokens(sentence.text) if w not in ignore]) < 3:
         return False
     limit = MIN_HEARD_EXPRESSIVE if script.parse_expressive_voice(sentence.voice) else MIN_HEARD
     return sentence.heard < limit
@@ -147,10 +162,10 @@ def vtt_text(chapters):
     return "\n".join(cues)
 
 
-def report_text(name, chapters):
+def report_text(name, chapters, ignore=frozenset()):
     """What to listen to again: flagged sentences with their time in the part, voice, and what was heard."""
     lines = [f"Listening check: {name}", ""]
-    flags = [(c, s) for c in chapters for s in c.sentences if flagged(s)]
+    flags = [(c, s) for c in chapters for s in c.sentences if flagged(s, ignore)]
     total = sum(len(c.sentences) for c in chapters)
     lines.append(f"{len(flags)} of {total} sentences to listen to ({len(chapters)} chapters).")
     for chapter, sentence in flags:

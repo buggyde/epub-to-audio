@@ -92,5 +92,19 @@ class ListenTests(unittest.TestCase):
                 self.assertIn('id="c1s2">Lin Shyow-doong sighed.</span>', z.read("OEBPS/c1.xhtml").decode())
 
 
+    def test_digits_and_respelled_names_are_not_mistakes(self):
+        self.assertEqual(listen.tokens("It's 1,000 gold"), ["its", "one", "thousand", "gold"])
+        fixes = textprep.Fixes(say_as={"Xingxuan": "Shing-shwen", "Muyi": "Moo-ee"})
+        ignore = listen.respelling_tokens(fixes)
+        self.assertEqual(ignore, {"shing", "shwen", "moo", "ee"})
+        sentences = [listen.Sentence("Qin Shing-shwen politely nodded.", "bm_george", True),
+                     listen.Sentence("A mere eight hundred gold liangs?", script.expressive_voice("bm_lewis", 0.75), True)]
+        heard = [(" Kin", 0.0, 0.2), (" Xing", 0.2, 0.4), (" politely", 0.5, 0.9), (" nodded.", 1.0, 1.3),
+                 (" A", 2.0, 2.1), (" mere", 2.1, 2.3), (" 800", 2.3, 2.8), (" gold", 2.8, 3.0), (" liangs.", 3.0, 3.4)]
+        listen.align(sentences, heard, 0.0, 4.0, ignore)
+        self.assertFalse(listen.flagged(sentences[0], ignore))
+        self.assertEqual(sentences[1].heard, 1.0)
+
+
 if __name__ == "__main__":
     unittest.main()

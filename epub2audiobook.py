@@ -603,6 +603,7 @@ def cmd_listen(args):
     args.voice = args.voice or ENGINE_VOICES["kokoro"][0]
     starts = textprep.section_starts(chapters)
     model = listen.load_model(args.whisper_model, args.device)
+    ignore = listen.respelling_tokens(fixes)
     for part, m4b in parts.items():
         first = (part - 1) * args.per_file + 1
         marks = listen.chapter_marks(m4b)
@@ -613,14 +614,14 @@ def cmd_listen(args):
         for (mark, start, end), number in zip(marks, numbers):
             plan = plan_chapter(args, number, cleaned, starts, texts, fixes, args.dialogue_engine == "chatterbox")
             sentences = listen.align(listen.plan_sentences(plan), listen.transcribe(model, m4b, start, end),
-                                     start, end)
+                                     start, end, ignore)
             for sentence in sentences:
                 sentence.display = listen.display_text(sentence.text, fixes)
             done.append(listen.Chapter(mark, start, end, sentences))
-            flags = sum(listen.flagged(s) for s in sentences)
+            flags = sum(listen.flagged(s, ignore) for s in sentences)
             print(f"  [{number}] {mark[:50]}: {len(sentences)} sentences, {flags} to listen to", flush=True)
         base = m4b.with_suffix("")
-        Path(f"{base}.listening.txt").write_text(listen.report_text(m4b.name, done), encoding="utf-8")
+        Path(f"{base}.listening.txt").write_text(listen.report_text(m4b.name, done, ignore), encoding="utf-8")
         Path(f"{base}.vtt").write_text(listen.vtt_text(done), encoding="utf-8")
         Path(f"{base}.txt").write_text(listen.plain_text(done), encoding="utf-8")
         listen.write_readalong_epub(Path(f"{base} - read-along.epub"), m4b.stem, info.author, done, m4b,

@@ -172,6 +172,31 @@ Known limitations: an unquoted, capitalised question followed by a lowercase non
 ("Why? because…") can be mistaken for a broken character; broken-character guesses are
 sometimes wrong (Húrin → "Hérin") and are marked `(guessed)` for review.
 
+**2026-12-16 afternoon: chapters 1-100 in Drive, cast checked, new features.**
+- Owner's rule: always save to Google Drive. The first pilot's audiobook was lost when its Colab
+  session ended (a copy of the notebook took the only GPU session). Since then `colab/drive/`
+  scripts keep EPUB, fixes, cast, scripts, chapter audio and parts in `MyDrive/Audiobooks/<book>/`;
+  `--chunk-dir` keeps sentence WAVs on Colab's disk.
+- Prescan (`script` 1-100, 50 min with gemini-3.6-flash) then cast review (`script.cast_summary`):
+  Lin Ming shared bm_fable with Wang Yanfeng; fixed Hong Xi bm_daniel, Wang Yanfeng am_eric, Zhang
+  Cang am_onyx, Xie Dong am_fenrir, Tenth Prince am_eric, Zhao Mingshan bm_daniel, Crystal Backed
+  Spider am_onyx. Senior Liu ("Senior Lyoe") is an elderly man: the pilot's "female" warning came
+  from lines of the Elder Senior Sister, so his male voice was right.
+- Convert 1-100: 212 min on a T4 (about 2.1 min/chapter, Drive writes included), no errors ->
+  `Martial World - Part 01.m4b`, 687 MB.
+- New, approved by the owner: `package` (full tags, library folders `<Author>/<Series>/<Part>/`,
+  metadata.opf, desc.txt, reader.txt, cover, Characters.txt), blended voices (`a*0.6+b*0.4` once
+  plain voices are taken), `listen` (faster-whisper distil-large-v3 word timestamps aligned with the
+  plan: flagged lines, .vtt, .txt, read-along EPUB 3 with media overlays). Martial World's EPUB has
+  no author: Cocooned Cow, translated by hyorinmaru (Wuxiaworld page).
+- `listen` on Colab first failed with "libcublas.so.12 is not found" (Colab's system CUDA is 13):
+  fixed by preloading pip's CUDA 12 libraries. Then 100 chapters in about 17 min. First report:
+  150 of 13,623 sentences flagged, about half false alarms (Whisper writes "800" for "eight
+  hundred"; respelled names like "Shing-shwen" can't be written back). Fixed: digits become words,
+  respelling words are not counted. Real problems seen: short Chatterbox exclamations cut short
+  ("We are leaving!" -> "We are", "Tie him up!" -> "up").
+- Not built yet: automatic re-speaking of flagged lines; livelier narration (parked by the owner).
+
 ## History
 
 ### 19:00 First version
