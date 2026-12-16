@@ -231,5 +231,38 @@ class ScriptTests(unittest.TestCase):
         self.assertEqual(asked, [("who speaks?", "google/gemini-x")])
 
 
+class BlendTests(unittest.TestCase):
+    def test_parse_voice_normalises_weights(self):
+        self.assertEqual(script.audio.parse_voice("bm_lewis"), [("bm_lewis", 1.0)])
+        self.assertEqual(script.audio.parse_voice("bm_lewis*3+am_onyx*1"), [("bm_lewis", 0.75), ("am_onyx", 0.25)])
+        self.assertEqual(script.audio.parse_voice("bf_emma+af_sky"), [("bf_emma", 0.5), ("af_sky", 0.5)])
+        with self.assertRaises(ValueError):
+            script.audio.parse_voice("bm_lewis*-1")
+
+    def test_blend_gender_and_accent(self):
+        self.assertEqual(script.voice_gender("bm_lewis*0.6+am_onyx*0.4"), "male")
+        self.assertIsNone(script.voice_gender("bm_lewis*0.5+bf_emma*0.5"))   # mixed: not a clear gender
+        self.assertEqual(script.audio.kokoro_lang("bm_lewis*0.6+am_onyx*0.4"), "en-gb")
+
+    def test_blend_is_weighted_sum_of_styles(self):
+        import numpy as np
+
+        class Engine:
+            def get_voice_style(self, name):
+                return np.full(3, {"bm_lewis": 1.0, "am_onyx": 0.0}[name], dtype=np.float32)
+        self.assertEqual(script.audio.kokoro_voice(Engine(), "bm_lewis"), "bm_lewis")
+        self.assertTrue(np.allclose(script.audio.kokoro_voice(Engine(), "bm_lewis*0.6+am_onyx*0.4"), 0.6))
+
+    def test_new_characters_get_blends_once_plain_voices_are_taken(self):
+        lines = [{"speaker": f"Man {i}", "gender": "male"} for i in range(13)]
+        cast = {}
+        script.cast_speakers(cast, lines, "bm_george")
+        voices = [script.voice_for(cast, f"Man {i}") for i in range(13)]
+        self.assertEqual(len(set(voices)), 13)                               # nobody shares
+        self.assertEqual(voices[:11], script.MALE_VOICES)
+        self.assertTrue(all("+" in v and script.voice_gender(v) == "male" for v in voices[11:]))
+        self.assertNotIn("bm_george", " ".join(voices))                      # never the narrator
+
+
 if __name__ == "__main__":
     unittest.main()

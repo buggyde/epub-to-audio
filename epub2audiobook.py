@@ -248,7 +248,7 @@ def with_expressive_dialogue(speak_all, ref_dir, device="cuda", speaker_factory=
         if not expressive:
             return
         ref_dir.mkdir(parents=True, exist_ok=True)
-        refs = {voice: ref_dir / f"ref-{voice}.wav" for voice, _, _, _ in expressive}
+        refs = {voice: ref_dir / f"ref-{voice.replace('*', 'x')}.wav" for voice, _, _, _ in expressive}
         speak_all([(voice, 1.0, audio.REFERENCE_TEXT, wav) for voice, wav in refs.items()])
         speaker = speaker or (speaker_factory or audio.ChatterboxSpeaker)(device)
         for voice, exaggeration, text, wav in sorted(expressive, key=lambda job: job[0]):   # fewer voice swaps

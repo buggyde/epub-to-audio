@@ -135,6 +135,10 @@ python3 epub2audiobook.py convert "Desolate Era.epub" --chapters 1-3 --script
 - **`<book>.cast.txt`** (next to the EPUB): `Speaker = voice`, filled in as new speakers
   appear (men and women get different voice pools; the narrator's voice is never reused).
   Edit freely. Two names for one character: `Lord of Cui Palace = Lord Cui`.
+- **Blended voices**: Kokoro has 11 male and 14 female English voices. Once each is taken, new
+  characters get a blend of two voices of their gender (`bm_lewis*0.6+am_onyx*0.4`: 60% Lewis,
+  40% Onyx), a voice of their own that sits between the two. You can write blends into the cast
+  file yourself; keep both voices the same gender. Chatterbox copies blends like any voice.
 - **Men get male voices, women female voices.** A character's gender comes from their name
   ("Unknown female"), else the majority of their lines, else the LLM is asked. It is written
   next to the voice in the cast file (`Yu Wei = bf_emma  # female`). Kokoro voices starting

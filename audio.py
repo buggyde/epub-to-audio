@@ -68,8 +68,31 @@ def kokoro_engine(model_path, voices_path, threads=0, device="cpu"):
 
 
 def kokoro_lang(voice):
-    """Kokoro voices starting 'b' are British English ('bm_george'); others American ('af_heart')."""
-    return "en-gb" if voice.startswith("b") else "en-us"
+    """Kokoro voices starting 'b' are British English ('bm_george'); others American ('af_heart').
+    A blend speaks with the accent of its first voice."""
+    return "en-gb" if voice.lstrip().startswith("b") else "en-us"
+
+
+def parse_voice(spec):
+    """[(Kokoro voice, weight)] for 'bm_lewis' or a blend 'bm_lewis*0.6+am_onyx*0.4'; weights sum to 1
+    (missing weights count as equal shares)."""
+    parts = []
+    for piece in spec.split("+"):
+        name, _, weight = piece.strip().partition("*")
+        parts.append((name.strip(), float(weight) if weight.strip() else 1.0))
+    total = sum(weight for _, weight in parts)
+    if not parts or total <= 0 or any(weight < 0 or not name for name, weight in parts):
+        raise ValueError(f"not a Kokoro voice or blend: {spec!r}")
+    return [(name, weight / total) for name, weight in parts]
+
+
+def kokoro_voice(engine, spec):
+    """What Kokoro's create() takes for `spec`: the voice name, or for a blend the weighted sum of
+    the voices' style vectors (kokoro-onnx's documented way to mix voices)."""
+    parts = parse_voice(spec)
+    if len(parts) == 1:
+        return parts[0][0]
+    return sum(engine.get_voice_style(name) * weight for name, weight in parts)
 
 
 def synthesize_kokoro(engine, voice, text, out_path, speed=1.0):
@@ -77,7 +100,7 @@ def synthesize_kokoro(engine, voice, text, out_path, speed=1.0):
     if out_path.exists() and out_path.stat().st_size > 0:
         return
     import soundfile as sf
-    samples, rate = engine.create(text, voice=voice, speed=speed, lang=kokoro_lang(voice))
+    samples, rate = engine.create(text, voice=kokoro_voice(engine, voice), speed=speed, lang=kokoro_lang(voice))
     tmp = out_path.with_name(out_path.stem + ".part.wav")
     sf.write(tmp, samples, rate, subtype="PCM_16")
     tmp.replace(out_path)

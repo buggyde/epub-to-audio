@@ -365,9 +365,26 @@ def speaker_genders(lines):
 
 
 def voice_gender(voice):
-    """'male' or 'female' for a Kokoro voice name (bm_/am_ male, bf_/af_ female), else None."""
-    match = re.match(r"^[a-z]([mf])_", voice or "")
-    return {"m": "male", "f": "female"}.get(match[1]) if match else None
+    """'male' or 'female' for a Kokoro voice name (bm_/am_ male, bf_/af_ female) or a blend of one
+    gender's voices, else None."""
+    try:
+        names = [name for name, _ in audio.parse_voice(voice or "")]
+    except ValueError:
+        return None
+    found = {m[1] if (m := re.match(r"^[a-z]([mf])_", name)) else None for name in names}
+    return {"m": "male", "f": "female"}.get(found.pop()) if len(found) == 1 else None
+
+
+BLEND_SHARE = 0.6   # a blend is 60% of one voice and 40% of another: distinct from both, still natural
+
+
+def voice_pool(gender, narrator_voice):
+    """Voices for a new character of `gender`, plain voices first, then two-voice blends of them, so
+    every character can have a voice of their own (Kokoro has only 11 male English voices)."""
+    plain = [v for v in (FEMALE_VOICES if gender == "female" else MALE_VOICES) if v != narrator_voice]
+    blends = [f"{a}*{BLEND_SHARE}+{b}*{round(1 - BLEND_SHARE, 2)}"
+              for i, a in enumerate(plain) for b in plain[i + 1:]]
+    return plain + blends
 
 
 def gender_mismatches(cast, genders):
@@ -399,8 +416,8 @@ def cast_speakers(cast, lines, narrator_voice, genders=None):
         if not name or speaker_key(name) in cast:
             continue
         gender = genders.get(name, "unknown")
-        pool = [v for v in (FEMALE_VOICES if gender == "female" else MALE_VOICES) if v != narrator_voice]
-        voice = min(pool, key=lambda v: (used[v], pool.index(v)))   # least used, in pool order
+        pool = voice_pool(gender, narrator_voice)
+        voice = min(pool, key=lambda v: (used[v], pool.index(v)))   # least used: a voice of their own first
         cast[speaker_key(name)] = (name, voice)
         used[voice] += 1
         added.append((name, voice, gender if gender != "unknown" else "gender unknown - check"))
@@ -424,6 +441,7 @@ def voice_for(cast, speaker):
 CAST_HEADER = """# Voice for each speaker. Edit freely; re-run convert to apply (scripts are kept).
 # New speakers are added at the end; lines already here are never changed by the program.
 # Kokoro voices: bm_ bf_ (British), am_ af_ (American); m = male, f = female.
+# Blends make new voices: bm_lewis*0.6+am_onyx*0.4 (keep both voices the same gender).
 # Two names for one character: put the other name instead of a voice (Lord of Cui Palace = Lord Cui).
 """
 
