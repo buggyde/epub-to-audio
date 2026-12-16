@@ -28,6 +28,7 @@ Turns EPUBs into `.m4b` audiobooks with a local Ollama speech model. Owner: Rich
 | `script.py` | Multi-voice scripts: quote splitting, LLM speaker attribution, cast file, per-line plan |
 | `tests/` | Offline unit tests (`python -m unittest discover tests`), fake LLM, no books needed |
 | `colab/` | Colab notebook (and its generator) for GPU runs: Kokoro on CUDA, Chatterbox dialogue, Colab's built-in LLM |
+| `recheck.py` | `convert --check`: hear each chapter before joining, re-speak flagged lines, keep sentences; part archive |
 | `audio.py` | Ollama speech requests, per-chapter AAC with pauses/trim/loudness, M4B assembly |
 
 ### Pipeline
@@ -56,6 +57,11 @@ Turns EPUBs into `.m4b` audiobooks with a local Ollama speech model. Owner: Rich
 5d. With `--dialogue-engine chatterbox`: quotes whose delivery shows emotion get the voice
    `cb:<kokoro voice>:<exaggeration>`; `with_expressive_dialogue` sends them to
    `audio.ChatterboxSpeaker` (GPU) with the character's Kokoro voice as the reference clip.
+5e. With `--check` (`recheck.py`): each chapter is encoded as a draft, Whisper hears it, flagged lines
+   are checked alone, then re-spoken (2 Chatterbox takes, then Kokoro; Kokoro lines once at 0.97 speed);
+   kept takes are saved as FLAC with `plan.json` in `chNNNNN-sentences.zip`. After the join,
+   `finish_part` writes `<part> - check.txt` and zips chapters + sentences into `<part> - chapters.zip`
+   (`--no-archive` deletes them instead).
 6. `audio.encode_chapter`: one ffmpeg filter graph per chapter (trim edges, pauses,
    loudnorm -18 LUFS) to `.m4a`; `build_m4b` joins chapters per part with chapter marks and cover.
 

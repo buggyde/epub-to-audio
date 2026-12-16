@@ -22,6 +22,24 @@ def text_digest(*parts):
     return hashlib.sha256("\x1f".join(parts).encode("utf-8")).hexdigest()[:12]
 
 
+def chunk_path(chunk_dir, engine_id, voice, speed, text):
+    """Where one sentence's WAV goes: named by everything that changes how it sounds."""
+    return chunk_dir / f"chunk-{text_digest(engine_id, voice, f'{speed:.3f}', text)}.wav"
+
+
+def plan_jobs(plan, engine_id, chunk_dir):
+    """For a plan [(voice, speed, text) | ms of silence]: (pieces [WAV path | ms], jobs [(voice, speed, text, WAV)])."""
+    pieces, jobs = [], []
+    for item in plan:
+        if not isinstance(item, int):
+            voice, speed, text = item
+            wav = chunk_path(chunk_dir, engine_id, voice, speed, text)
+            jobs.append((voice, speed, text, wav))
+            item = wav
+        pieces.append(item)
+    return pieces, jobs
+
+
 def synthesize(client, model, voice, text, out_path, retries=3):
     """Generate one WAV for `text`; keep an existing one (resume)."""
     if out_path.exists() and out_path.stat().st_size > 0:

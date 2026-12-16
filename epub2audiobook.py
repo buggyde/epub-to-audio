@@ -29,6 +29,7 @@ import profiles
 import listen
 import package
 import pronounce
+import recheck
 import script
 import textprep
 
@@ -259,14 +260,7 @@ def with_expressive_dialogue(speak_all, ref_dir, device="cuda", speaker_factory=
 
 def render_plan(speak_all, engine_id, plan, out, work_dir, bitrate):
     """Speak a plan of [(voice, speed, text) | ms of silence] into the .m4a `out`."""
-    pieces, jobs = [], []
-    for item in plan:
-        if not isinstance(item, int):
-            voice, speed, text = item
-            wav = work_dir / f"chunk-{audio.text_digest(engine_id, voice, f'{speed:.3f}', text)}.wav"
-            jobs.append((voice, speed, text, wav))
-            item = wav
-        pieces.append(item)
+    pieces, jobs = audio.plan_jobs(plan, engine_id, work_dir)
     speak_all(jobs)
     audio.encode_chapter(pieces, out, bitrate)
     for item in pieces:
@@ -274,8 +268,11 @@ def render_plan(speak_all, engine_id, plan, out, work_dir, bitrate):
             item.unlink(missing_ok=True)
 
 
-def speak_chapter(speak_all, engine_id, args, number, plan, work_dir):
-    """Return the chapter's .m4a for `plan`, generating it unless an up-to-date one exists."""
+def speak_chapter(speak_all, engine_id, args, number, plan, work_dir, checker=None):
+    """Return the chapter's .m4a for `plan`, generating it unless an up-to-date one exists.
+
+    With a `checker` (see chapter_checker) the chapter is heard and its bad lines fixed before it
+    is finished, and its sentences are kept."""
     digest = audio.text_digest(PIPELINE_VERSION, engine_id, args.bitrate, repr(plan))
     out = work_dir / f"ch{number:05d}-{digest}.m4a"
     if out.exists():
@@ -284,8 +281,27 @@ def speak_chapter(speak_all, engine_id, args, number, plan, work_dir):
         stale.unlink()  # text, voices, engine or settings changed since this was made
     chunk_dir = getattr(args, "chunk_dir", None) or work_dir   # sentence WAVs: temporary, many, small
     chunk_dir.mkdir(parents=True, exist_ok=True)
-    render_plan(speak_all, engine_id, plan, out, chunk_dir, args.bitrate)
+    if checker:
+        fixes = checker(number, plan, out, chunk_dir)
+        if fixes:
+            print(f"      check: {len(fixes)} flagged, {sum(not f.fixed for f in fixes)} still to listen to", flush=True)
+    else:
+        render_plan(speak_all, engine_id, plan, out, chunk_dir, args.bitrate)
     return out
+
+
+def chapter_checker(args, speak_all, engine_id, work_dir, fixes):
+    """A checker for speak_chapter: Whisper hears each chapter and bad lines are re-spoken (recheck.py)."""
+    model = listen.load_model(args.whisper_model, args.check_device)
+    ignore = listen.respelling_tokens(fixes)
+
+    def hear(path):
+        return listen.transcribe(model, path)
+
+    def check(number, plan, out, chunk_dir):
+        return recheck.build_checked_chapter(hear, speak_all, engine_id, number, plan, out, chunk_dir,
+                                             work_dir, ignore, args.bitrate)
+    return check
 
 
 def one_voice_plan(args, text):
@@ -495,10 +511,12 @@ def cmd_convert(args):
         if not (args.script and args.engine == "kokoro"):
             sys.exit("--dialogue-engine chatterbox needs --script and the kokoro engine (it copies Kokoro voices)")
         speak_all = with_expressive_dialogue(speak_all, work_dir / "voices", args.chatterbox_device)
+    checker = chapter_checker(args, speak_all, engine_id, work_dir, fixes) if args.check else None
     print(f"{title} by {author}: chapters {first}-{last} of {len(chapters)}, "
           f"{args.per_file} per file, {args.engine} voice {args.voice}"
           + (", multi-voice script" if args.script else "")
-          + (", emotional dialogue by Chatterbox" if expressive else ""))
+          + (", emotional dialogue by Chatterbox" if expressive else "")
+          + (", each chapter checked by ear before joining" if checker else ""))
 
     def chapter_plan(number):
         return plan_chapter(args, number, cleaned, starts, texts, fixes, expressive)
@@ -520,7 +538,7 @@ def cmd_convert(args):
             chapter_title = fixes.repair(textprep.full_title(cleaned[number]))
             print(f"  [{number}/{len(chapters)}] {chapter_title[:60]}", flush=True)
             t0 = time.monotonic()
-            files.append(speak_chapter(speak_all, engine_id, args, number, chapter_plan(number), work_dir))
+            files.append(speak_chapter(speak_all, engine_id, args, number, chapter_plan(number), work_dir, checker))
             marks.append((chapter_title, audio.duration_ms(files[-1])))
             chars_left -= len(texts[number])
             if time.monotonic() - t0 > 1:  # only count chapters actually spoken this run
@@ -534,12 +552,31 @@ def cmd_convert(args):
         audio.build_m4b(files, metadata, cover, out)
         metadata.unlink()
         print(f"Wrote {out}")
-        if not args.keep_work:
-            for f in files:
-                f.unlink()
+        finish_part(args, out, files, range(lo, hi + 1), work_dir)
 
-    if not args.keep_work and not any(p.suffix in (".m4a", ".wav") for p in work_dir.iterdir()):
+    if not args.keep_work and not any(p.suffix in (".m4a", ".wav", ".zip") for p in work_dir.iterdir()):
         shutil.rmtree(work_dir)
+
+
+def finish_part(args, out, files, numbers, work_dir):
+    """After a part is joined: write the check report (if chapters were checked), then keep the
+    chapters and their sentences in '<part> - chapters.zip' (or delete them with --no-archive)."""
+    base = out.with_suffix("")
+    if args.check:
+        fixes = [fix for number in numbers for fix in recheck.chapter_fixes(work_dir, number)]
+        Path(f"{base} - check.txt").write_text(recheck.report_text(out.name, fixes, len(numbers)), encoding="utf-8")
+        print(f"Wrote {base} - check.txt: {len(fixes)} lines flagged, "
+              f"{sum(not f.fixed for f in fixes)} still to listen to")
+    if args.keep_work:
+        return
+    if args.archive:
+        recheck.archive_part(files, numbers, work_dir, Path(f"{base} - chapters.zip"))
+        print(f"Wrote {base} - chapters.zip")
+    else:
+        for f in files:
+            f.unlink()
+        for number in numbers:
+            recheck.sentences_path(work_dir, number).unlink(missing_ok=True)
 
 
 def plan_chapter(args, number, cleaned, starts, texts, fixes, expressive):
@@ -578,7 +615,7 @@ def cmd_package(args):
         name = package.safe_name(f"{info.title} - {package.part_label(part, part_count, first, last)}") + ".m4b"
         out = package.copy_into_library(m4b, folder, package.book_tags(info, part, part_count, first, last), name)
         package.write_side_files(folder, info, part, part_count, textprep.cover_image(book))
-        for extra in (".listening.txt", ".vtt", ".txt", " - read-along.epub"):   # from `listen`, if run
+        for extra in (" - check.txt", ".listening.txt", ".vtt", ".txt", " - read-along.epub"):   # convert --check, listen
             source = Path(f"{m4b.with_suffix('')}{extra}")
             if source.exists():
                 shutil.copy(source, folder / f"{out.stem}{extra}")
@@ -710,7 +747,16 @@ def parse_args():
                                          "(default: bm_george for kokoro, Freya for ollama)")
     convert.add_argument("--chapters", help="only these chapters, e.g. 1-3 for a test (numbers as in the check report)")
     add_details(convert)
-    convert.add_argument("--keep-work", action="store_true", help="keep per-chapter audio after each part is built")
+    convert.add_argument("--keep-work", action="store_true",
+                         help="leave per-chapter audio loose in the work folder after each part is built")
+    convert.add_argument("--no-archive", dest="archive", action="store_false",
+                         help="delete per-chapter audio after each part is built (default: keep it in "
+                              "'<part> - chapters.zip')")
+    convert.add_argument("--check", action="store_true",
+                         help="hear each chapter (Whisper, GPU) before joining and re-speak lines that came out "
+                              "wrong; writes '<part> - check.txt' (pip install faster-whisper)")
+    convert.add_argument("--whisper-model", default="distil-large-v3", help="faster-whisper model for --check")
+    convert.add_argument("--check-device", default="cuda", help="cuda (GPU) or cpu, for --check")
 
     scr = sub.add_parser("script", help="write multi-voice scripts and the cast file, without speaking")
     add_common(scr)

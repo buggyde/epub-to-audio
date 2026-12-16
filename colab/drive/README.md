@@ -3,7 +3,9 @@
 The owner's rule: always save to Google Drive. Colab's own disk disappears when a session ends
 (the first pilot's finished audiobook was lost that way), so these scripts keep the EPUB, fixes
 file, cast file, scripts, finished chapters and the .m4b in `MyDrive/Audiobooks/<book>/`.
-Sentence-sized speech pieces stay on Colab's disk (`--chunk-dir /content/chunks`).
+Sentence-sized speech pieces are made on Colab's disk (`--chunk-dir /content/chunks`); once a chapter
+is checked, its kept takes go to Drive as `chNNNNN-sentences.zip` (FLAC), and after the join every
+chapter and its sentences go into `<part> - chapters.zip` next to the .m4b.
 
 1. Runtime: T4 GPU. Mount Drive once in the notebook (the Google pop-up must be answered on the
    device the notebook is open on).
@@ -15,7 +17,9 @@ Sentence-sized speech pieces stay on Colab's disk (`--chunk-dir /content/chunks`
 5. `%run -i /content/prescan.py`: respellings, then scripts and cast for chapters 1-100, no audio.
 6. `%run -i /content/review.py`: every speaker with voice, gender and line count; fix with
    `set_voice("Name", "bf_emma")` or an alias `set_voice("Name", "Other Name")`.
-7. `%run -i /content/convert.py`: speaks the chapters into Drive; re-running resumes.
+7. `%run -i /content/convert.py`: speaks each chapter, Whisper hears it, flagged lines are re-spoken
+   (Chatterbox retakes, then Kokoro), and only then are chapters joined; writes `<part> - check.txt`
+   and `<part> - chapters.zip`. Re-running resumes.
 8. `%run -i /content/finish.py`: listening check (flagged lines in `*.listening.txt`), subtitles
    (`.vtt`), plain text, read-along EPUB, then the part with full details in `Audiobooks/Library`.
 

@@ -176,6 +176,24 @@ Gemini (`google.colab.ai`, free with Colab Pro, no key). The notebook
 uploads, and converts chapters 1-50. In Colab, run the converter inside the notebook (as the
 notebook does), not with `!python`: Colab's built-in models only answer the notebook itself.
 
+## Check each chapter before it is joined (GPU)
+
+```bash
+python3 epub2audiobook.py convert "Martial World.epub" --script --dialogue-engine chatterbox --check
+```
+
+With `--check`, Whisper hears each chapter as soon as it is spoken, before any joining. A
+sentence with too few of its words heard (see the listening check below) is checked again on
+its own, then re-spoken: an emotional Chatterbox line gets two fresh takes and, if it is still
+cut short, Kokoro says it in the character's voice (calmer, every word there); a Kokoro line
+gets one take at a slightly different speed. A word said over and over ("Tsee Tsee Tsee!") is
+a sound effect, never a mistake. Next to each part:
+- `<part> - check.txt`: every flagged line, what was done, and the few still worth a listen;
+- `<part> - chapters.zip`: each chapter's `.m4a`, plus every sentence as lossless FLAC with
+  `plan.json` (pauses, voices, text) and `check.json`, so one line can be fixed later without
+  speaking the chapter again. Without `--check` the chapters are kept there too;
+  `--no-archive` deletes them instead (the old behaviour), `--keep-work` leaves them loose.
+
 ## Listening check, subtitles and read-along text (GPU)
 
 ```bash
@@ -227,7 +245,7 @@ you how long a whole book will take on your machine.
 
 ## Options
 
-`convert`: `--voice` (Kokoro: `bm_george` default, `bm_lewis`, `bf_emma`, `bf_isabella`, `af_heart`…), `--per-file N`, `--chapters 1-50`, `--title`,
+`convert`: `--check`, `--no-archive`, `--whisper-model`, `--check-device`, `--voice` (Kokoro: `bm_george` default, `bm_lewis`, `bf_emma`, `bf_isabella`, `af_heart`…), `--per-file N`, `--chapters 1-50`, `--title`,
 `--author`, `--keep-work`, `--script` (multi-voice), `--dialogue-engine chatterbox` (emotional
 quotes by Chatterbox, GPU), `--chatterbox-device cuda`.
 `script`, `pronounce` and `convert --script`: `--llm-url`, `--llm-model`, `--llm-fallback`,

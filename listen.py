@@ -126,9 +126,16 @@ def fill_gaps(sentences, chapter_start, chapter_end):
         previous_end = sentence.end
 
 
+def sound_effect(text):
+    """'Tsee Tsee Tsee!', 'Cha cha cha!': a word said over and over, which the recogniser doesn't write
+    down (it was half of the 25 lines flagged in Martial World chapters 1-100)."""
+    words = tokens(text)
+    return len(words) >= 2 and len(set(words)) * 2 <= len(words)
+
+
 def flagged(sentence, ignore=frozenset()):
     """Whether a sentence should be listened to: too few of its words were heard."""
-    if len([w for w in tokens(sentence.text) if w not in ignore]) < 3:
+    if len([w for w in tokens(sentence.text) if w not in ignore]) < 3 or sound_effect(sentence.text):
         return False
     limit = MIN_HEARD_EXPRESSIVE if script.parse_expressive_voice(sentence.voice) else MIN_HEARD
     return sentence.heard < limit
@@ -209,16 +216,17 @@ def load_model(name="distil-large-v3", device="cuda"):
     return BatchedInferencePipeline(model=model)
 
 
-def decode(path, start, end):
-    """Mono 16 kHz float32 samples of `path` from `start` to `end` seconds (ffmpeg)."""
-    raw = subprocess.run(["ffmpeg", "-v", "error", "-ss", f"{start:.3f}", "-to", f"{end:.3f}", "-i", str(path),
+def decode(path, start=0.0, end=None):
+    """Mono 16 kHz float32 samples of `path` from `start` to `end` seconds (the end of the file if None)."""
+    until = ["-to", f"{end:.3f}"] if end is not None else []
+    raw = subprocess.run(["ffmpeg", "-v", "error", "-ss", f"{start:.3f}", *until, "-i", str(path),
                           "-ac", "1", "-ar", str(SAMPLE_RATE), "-f", "f32le", "-"],
                          check=True, capture_output=True).stdout
     return np.frombuffer(raw, dtype=np.float32)
 
 
-def transcribe(model, path, start, end):
-    """[(word, start s, end s)] heard between `start` and `end` of `path`, in part time."""
+def transcribe(model, path, start=0.0, end=None):
+    """[(word, start s, end s)] heard between `start` and `end` of `path` (default: all of it), in part time."""
     segments, _ = model.transcribe(decode(path, start, end), language="en", word_timestamps=True, batch_size=16)
     return [(w.word, start + w.start, start + w.end) for segment in segments for w in (segment.words or [])]
 

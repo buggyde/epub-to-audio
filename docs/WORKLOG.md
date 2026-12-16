@@ -285,3 +285,24 @@ from paragraph ends and trailing `…`/`—`; delivery words nudge Kokoro's spee
 Also refactored `textprep.speech_text` into `spoken_titles` + `speakable` (output checked
 byte-identical on the demo against the old code). The full-book regression in TESTING.md was not
 re-run (no full EPUBs on the laptop or in the cloud workspace); the cleaning code is unchanged.
+
+### 2026-12-16: check before joining, keep the chapters
+
+Owner: the checks must happen before the chapters are merged, and the chapters are kept (compressed
+in an archive) instead of deleted. `recheck.py` + `convert --check`: each chapter is encoded as a
+draft, Whisper (distil-large-v3) hears it, flagged sentences are heard again alone (the whole-chapter
+pass sometimes mishears a sentence that is fine), then re-spoken: 2 Chatterbox takes, then Kokoro in
+the character's voice; Kokoro lines once at 0.97x speed. The chapter is only finished (and joined)
+after that. Repeated-word sound effects ("Tsee Tsee Tsee!", "Cha cha cha!") no longer count as
+mistakes (`listen.sound_effect`): about half of Part 01's 25 flags.
+
+Kept: each chapter's takes as FLAC with `plan.json`/`check.json` in `chNNNNN-sentences.zip` (Drive,
+written as each chapter finishes), then after the join `<part> - chapters.zip` (chapter .m4a stored,
+FLAC sentences) next to the .m4b, plus `<part> - check.txt`; `package` copies the check report.
+
+Found while fixing: Part 01's chapter files were deleted after its join, and its sentence WAVs were
+on Colab's own disk (`--chunk-dir /content/chunks`), so Part 01 can only be fixed by re-speaking
+chapters (scripts and cast are in Drive). The owner chose to leave chapters 1-100 as they are for
+now. Test note: ffmpeg 6.1's silenceremove never finishes on audio with no silence at either end
+(a pure test tone); real speech always has some, so tests pad their tones.
+
