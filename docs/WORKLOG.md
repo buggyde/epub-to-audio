@@ -25,6 +25,13 @@ pilot: Kokoro narrates, Chatterbox speaks emotional quotes, on the owner's Colab
 - Chapter 1 (scripted in 30 s by gemini-3.6-flash, 18 of 54 lines dialogue) took 4.1 min
   including the Chatterbox download and came out at 11 min 15 s (the Kokoro-only version was
   11 min 16 s). Chapters 1-50 started at 06:17 UTC.
+- **Pilot done 08:30 UTC**: chapters 1-50 in 134 min on a T4 -> `Martial World - Part 01.m4b`
+  (11 h 41 min, 50 chapter marks, 364 MB at 64k). Scripts: 3,255 lines, 888 dialogue, 218 of them
+  emotional and spoken by Chatterbox (about a quarter of the dialogue); every quote placed by
+  gemini-3.6-flash. Cast warning: Senior Liu got am_onyx but is female (cast file is append-only,
+  so fix by hand). Output sits on Colab's temporary disk until the owner downloads it or allows a
+  Drive copy. Next idea from the owner: prescan the book for its cast and document each character
+  (gender, lines, first/last chapter, aliases, description) to choose voices before speaking.
 
 **Code**: `check`, `sample` and `convert` all work and are tested on 8 books (see
 `docs/TESTING.md`). Everything is on `staging`; `main` was fast-forwarded to `staging` at 23:20 on the owner's request (commit 1043a8d).
