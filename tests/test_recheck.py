@@ -175,5 +175,17 @@ class ChapterTests(unittest.TestCase):
             self.assertFalse(list(work.glob("*.zip")))
 
 
+class SelectedPartsTests(unittest.TestCase):
+    def test_part_option_picks_one_part(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            for name in ("Book - Part 1.m4b", "Book - Part 2.m4b", "Book - Part 2 - chapters.zip"):
+                (Path(tmp) / name).write_bytes(b"x")
+            args = SimpleNamespace(epub=Path(tmp) / "Book.epub", part=2)
+            self.assertEqual({k: v.name for k, v in cli.selected_parts(args, Path(tmp)).items()},
+                             {2: "Book - Part 2.m4b"})
+            args.part = None
+            self.assertEqual(sorted(cli.selected_parts(args, Path(tmp))), [1, 2])
+
+
 if __name__ == "__main__":
     unittest.main()

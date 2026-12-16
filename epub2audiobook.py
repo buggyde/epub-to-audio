@@ -597,15 +597,23 @@ def book_info(args, title, author):
                             year=args.year or "", translator=args.translator or "")
 
 
+def selected_parts(args, out_dir):
+    """{part number: .m4b} of the finished parts in `out_dir`, only --part if given; exits if none."""
+    parts = package.find_parts(out_dir, args.epub.stem)
+    if args.part:
+        parts = {args.part: parts[args.part]} if args.part in parts else {}
+    if not parts:
+        sys.exit(f"No finished parts of {args.epub.stem} in {out_dir}")
+    return parts
+
+
 def cmd_package(args):
     """Copy finished parts into <library>/<Author>/<Series>/<Part>/ with full details and side files."""
     require_ffmpeg()
     book, title, author, chapters, _, _, _ = prepare(args)
     info = book_info(args, title, author)
     out_dir = args.out_dir or args.epub.parent
-    parts = package.find_parts(out_dir, args.epub.stem)
-    if not parts:
-        sys.exit(f"No finished parts of {args.epub.stem} in {out_dir}")
+    parts = selected_parts(args, out_dir)
     part_count = -(-len(chapters) // args.per_file)
     library = args.library or out_dir / "Library"
     cast_file, script_dir = cast_path_for(args), script_dir_for(args)
@@ -632,11 +640,7 @@ def cmd_listen(args):
     book, title, author, chapters, _, fixes, profile = prepare(args)
     info = book_info(args, title, author)
     out_dir = args.out_dir or args.epub.parent
-    parts = package.find_parts(out_dir, args.epub.stem)
-    if args.part:
-        parts = {args.part: parts[args.part]} if args.part in parts else {}
-    if not parts:
-        sys.exit(f"No finished parts of {args.epub.stem} in {out_dir}")
+    parts = selected_parts(args, out_dir)
     args.voice = args.voice or ENGINE_VOICES["kokoro"][0]
     starts = textprep.section_starts(chapters)
     model = listen.load_model(args.whisper_model, args.device)
@@ -776,6 +780,7 @@ def parse_args():
     add_details(pack)
     pack.add_argument("--out-dir", type=Path, help="where the finished parts are (default: next to the EPUB)")
     pack.add_argument("--library", type=Path, help="library folder (default: <out-dir>/Library)")
+    pack.add_argument("--part", type=int, help="only this part number")
     pack.add_argument("--cast", type=Path, help="cast file, for the character list (default: as convert)")
 
     lis = sub.add_parser("listen", help="listening check of finished parts (Whisper, GPU): flags sentences "
