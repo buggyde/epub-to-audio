@@ -169,8 +169,26 @@ def chapter_marks(m4b):
             for c in json.loads(out).get("chapters", [])]
 
 
+CUDA_LIBS = ("nvidia/cublas/lib/libcublasLt.so.12", "nvidia/cublas/lib/libcublas.so.12",
+             "nvidia/cudnn/lib/libcudnn*.so.9")
+
+
+def preload_cuda_libs():
+    """Load the CUDA 12 libraries pip installed (with torch) so faster-whisper finds them: on Colab
+    (system CUDA 13, December 2026) it failed with 'libcublas.so.12 is not found'."""
+    import ctypes
+    import glob
+    import site
+    for pattern in CUDA_LIBS:
+        for folder in site.getsitepackages():
+            for path in sorted(glob.glob(str(Path(folder) / pattern))):
+                ctypes.CDLL(path, mode=ctypes.RTLD_GLOBAL)
+
+
 def load_model(name="distil-large-v3", device="cuda"):
     """faster-whisper model on the GPU (int8 on a CPU)."""
+    if device == "cuda":
+        preload_cuda_libs()
     from faster_whisper import BatchedInferencePipeline, WhisperModel   # optional: only for `listen`
     model = WhisperModel(name, device=device, compute_type="float16" if device == "cuda" else "int8")
     return BatchedInferencePipeline(model=model)
