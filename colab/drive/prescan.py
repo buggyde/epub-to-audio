@@ -1,0 +1,6 @@
+# %run -i /content/prescan.py  -- respell names, then script chapters 1-100 and build the cast (no audio)
+CHAPTERS = globals().get("CHAPTERS", "1-100")
+t = time.time()
+run("pronounce", EPUB, *LLM_ARGS)
+run("script", EPUB, "--chapters", CHAPTERS, "--voice", "bm_george", *LLM_ARGS)
+print(f"Prescan of chapters {CHAPTERS} took {(time.time() - t) / 60:.0f} minutes")
