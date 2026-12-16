@@ -280,7 +280,9 @@ def speak_chapter(speak_all, engine_id, args, number, plan, work_dir):
         return out
     for stale in work_dir.glob(f"ch{number:05d}-*.m4a"):
         stale.unlink()  # text, voices, engine or settings changed since this was made
-    render_plan(speak_all, engine_id, plan, out, work_dir, args.bitrate)
+    chunk_dir = getattr(args, "chunk_dir", None) or work_dir   # sentence WAVs: temporary, many, small
+    chunk_dir.mkdir(parents=True, exist_ok=True)
+    render_plan(speak_all, engine_id, plan, out, chunk_dir, args.bitrate)
     return out
 
 
@@ -580,6 +582,9 @@ def parse_args():
                        help="cuda: run Kokoro on an NVIDIA GPU, e.g. on Colab (needs onnxruntime-gpu; "
                             "default: $KOKORO_DEVICE, else cpu)")
         p.add_argument("--out-dir", type=Path, help="where to write audio (default: next to the EPUB)")
+        p.add_argument("--chunk-dir", type=Path,
+                       help="where per-sentence speech is written before it is joined into a chapter "
+                            "(default: the work folder; a local disk when --out-dir is a synced drive)")
 
     def add_llm(p):
         p.add_argument("--llm-url", default=os.environ.get("LLM_BASE_URL", script.DEFAULT_LLM_URL),

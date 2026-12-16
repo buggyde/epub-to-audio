@@ -96,5 +96,30 @@ class ExpressiveDialogueTests(unittest.TestCase):
             self.assertEqual(loads, ["cuda"])                            # loaded once
 
 
+class ChunkDirTests(unittest.TestCase):
+    def test_sentence_audio_goes_to_chunk_dir_and_chapter_to_work_dir(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            work, chunks = Path(tmp) / "work", Path(tmp) / "chunks"
+            work.mkdir()
+            spoken, encoded = [], []
+
+            def speak_all(jobs):
+                for _, _, _, wav in jobs:
+                    wav.write_bytes(b"x")
+                    spoken.append(wav)
+            real = cli.audio.encode_chapter
+            cli.audio.encode_chapter = lambda pieces, out, bitrate: (encoded.append(pieces), out.write_bytes(b"m4a"))
+            try:
+                args = SimpleNamespace(bitrate="64k", chunk_dir=chunks)
+                out = cli.speak_chapter(speak_all, "kokoro:test", args, 3, [("bm_george", 1.0, "Hi."), 300], work)
+            finally:
+                cli.audio.encode_chapter = real
+            self.assertEqual(out.parent, work)
+            self.assertTrue(out.name.startswith("ch00003-"))
+            self.assertEqual({wav.parent for wav in spoken}, {chunks})
+            self.assertEqual(encoded[0][1], 300)
+            self.assertFalse(any(chunks.iterdir()))                  # pieces removed once joined
+
+
 if __name__ == "__main__":
     unittest.main()
