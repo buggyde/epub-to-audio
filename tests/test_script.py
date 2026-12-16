@@ -190,6 +190,46 @@ class ScriptTests(unittest.TestCase):
         self.assertIn(textprep.SCENE_PAUSE_MS, plan)
         self.assertNotIsInstance(plan[-1], int)
 
+    def test_delivery_picks_how_much_emotion(self):
+        self.assertEqual(script.delivery_exaggeration("angry shout"), 0.9)
+        self.assertEqual(script.delivery_exaggeration("laughing"), 0.75)
+        self.assertEqual(script.delivery_exaggeration("trembling whisper"), 0.7)
+        for calm in ("calm", "", None, "matter-of-fact"):
+            self.assertIsNone(script.delivery_exaggeration(calm))
+
+    def test_expressive_voice_round_trip(self):
+        voice = script.expressive_voice("bm_lewis", 0.75)
+        self.assertEqual(script.parse_expressive_voice(voice), ("bm_lewis", 0.75))
+        self.assertIsNone(script.parse_expressive_voice("bm_lewis"))
+
+    def test_only_emotional_quotes_go_to_chatterbox(self):
+        _, lines, _ = self.script(FIRST, SECOND)
+        cast = {}
+        script.cast_speakers(cast, lines, "bm_george")
+        fixes = textprep.Fixes()
+        plain = script.plan_script(lines, cast, [], fixes)
+        self.assertFalse(any(script.parse_expressive_voice(i[0]) for i in plain if not isinstance(i, int)))
+        plan = script.plan_script(lines, cast, [], fixes, expressive=True)
+        expressive = [i for i in plan if not isinstance(i, int) and script.parse_expressive_voice(i[0])]
+        self.assertEqual([i[2] for i in expressive], ["Faster!"])              # the 'angry shout' only
+        kokoro_voice, exaggeration = script.parse_expressive_voice(expressive[0][0])
+        self.assertEqual((kokoro_voice, exaggeration, expressive[0][1]),
+                         (script.voice_for(cast, "Unknown male"), 0.9, 1.0))  # the character's own voice
+        self.assertEqual(len(plan), len(plain))                               # same pauses and pieces
+
+    def test_colab_chat_looks_like_the_openai_client(self):
+        asked = []
+
+        class FakeAI:
+            def generate_text(self, prompt, model_name=None):
+                asked.append((prompt, model_name))
+                return '{"q1": {"speaker": "Lin Ming"}}'
+        client = script.ColabChat(ai=FakeAI())
+        reply = client.chat.completions.create(model="google/gemini-x", temperature=0.1,
+                                               messages=[{"role": "user", "content": "who speaks?"}])
+        self.assertEqual(reply.choices[0].message.content, '{"q1": {"speaker": "Lin Ming"}}')
+        self.assertEqual(asked, [("who speaks?", "google/gemini-x")])
+
 
 if __name__ == "__main__":
     unittest.main()

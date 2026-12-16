@@ -209,10 +209,11 @@ def make_synthesizer(args):
     """
     if args.engine == "kokoro":
         try:
-            if args.workers > 1:
+            if args.workers > 1 and args.kokoro_device == "cpu":   # one GPU: one process
                 speak_all = audio.KokoroPool(args.kokoro_model, args.kokoro_voices, args.workers, args.threads)
             else:
-                engine = audio.kokoro_engine(args.kokoro_model, args.kokoro_voices, args.threads)
+                engine = audio.kokoro_engine(args.kokoro_model, args.kokoro_voices, args.threads,
+                                             args.kokoro_device)
                 def speak_all(jobs):
                     for voice, factor, text, wav in jobs:
                         audio.synthesize_kokoro(engine, voice, text, wav, factor)
@@ -227,6 +228,31 @@ def make_synthesizer(args):
         for voice, _, text, wav in jobs:
             audio.synthesize(client, args.model, voice, text, wav)
     return speak_all, f"ollama:{args.model}"
+
+
+def with_expressive_dialogue(speak_all, ref_dir, device="cuda", speaker_factory=None):
+    """Wrap `speak_all` so jobs with an expressive voice ('cb:...') are spoken by Chatterbox.
+
+    Each character's reference clip is their Kokoro voice reading audio.REFERENCE_TEXT, made
+    once and kept in `ref_dir`; Chatterbox loads only when a chapter has an emotional line.
+    """
+    speaker = None
+
+    def speak(jobs):
+        nonlocal speaker
+        plain = [job for job in jobs if not script.parse_expressive_voice(job[0])]
+        expressive = [(*script.parse_expressive_voice(voice), text, wav)
+                      for voice, _, text, wav in jobs if script.parse_expressive_voice(voice)]
+        speak_all(plain)
+        if not expressive:
+            return
+        ref_dir.mkdir(parents=True, exist_ok=True)
+        refs = {voice: ref_dir / f"ref-{voice}.wav" for voice, _, _, _ in expressive}
+        speak_all([(voice, 1.0, audio.REFERENCE_TEXT, wav) for voice, wav in refs.items()])
+        speaker = speaker or (speaker_factory or audio.ChatterboxSpeaker)(device)
+        for voice, exaggeration, text, wav in sorted(expressive, key=lambda job: job[0]):   # fewer voice swaps
+            speaker.speak(refs[voice], exaggeration, text, wav)
+    return speak
 
 
 def render_plan(speak_all, engine_id, plan, out, work_dir, bitrate):
@@ -460,9 +486,15 @@ def cmd_convert(args):
     part_count = -(-len(chapters) // args.per_file)
     args.voice = args.voice or ENGINE_VOICES[args.engine][0]
     speak_all, engine_id = make_synthesizer(args)
+    expressive = args.dialogue_engine == "chatterbox"
+    if expressive:
+        if not (args.script and args.engine == "kokoro"):
+            sys.exit("--dialogue-engine chatterbox needs --script and the kokoro engine (it copies Kokoro voices)")
+        speak_all = with_expressive_dialogue(speak_all, work_dir / "voices", args.chatterbox_device)
     print(f"{title} by {author}: chapters {first}-{last} of {len(chapters)}, "
           f"{args.per_file} per file, {args.engine} voice {args.voice}"
-          + (", multi-voice script" if args.script else ""))
+          + (", multi-voice script" if args.script else "")
+          + (", emotional dialogue by Chatterbox" if expressive else ""))
 
     def chapter_plan(number):
         if not args.script:
@@ -470,7 +502,7 @@ def cmd_convert(args):
         scripts, cast = chapter_scripts(args, cleaned, [number], args.voice)
         titles = textprep.spoken_titles(cleaned[number], starts[number - 1])
         return script.plan_script(scripts[number], cast, [textprep.speakable(t, fixes) for t in titles], fixes,
-                                  args.speed)
+                                  args.speed, expressive)
 
     started, chars_done, chars_left = time.monotonic(), 0, sum(map(len, texts.values()))
     for part in range((first - 1) // args.per_file + 1, (last - 1) // args.per_file + 2):
@@ -544,12 +576,15 @@ def parse_args():
                        help="Kokoro processes speaking at once (default: $KOKORO_WORKERS, else 3)")
         p.add_argument("--threads", type=int, default=int(os.environ.get("KOKORO_THREADS", 3)),
                        help="CPU threads per Kokoro process (default: $KOKORO_THREADS, else 3; 0 = all)")
+        p.add_argument("--kokoro-device", choices=["cpu", "cuda"], default=os.environ.get("KOKORO_DEVICE", "cpu"),
+                       help="cuda: run Kokoro on an NVIDIA GPU, e.g. on Colab (needs onnxruntime-gpu; "
+                            "default: $KOKORO_DEVICE, else cpu)")
         p.add_argument("--out-dir", type=Path, help="where to write audio (default: next to the EPUB)")
 
     def add_llm(p):
         p.add_argument("--llm-url", default=os.environ.get("LLM_BASE_URL", script.DEFAULT_LLM_URL),
-                       help=f"OpenAI-compatible chat endpoint for scripts (default: $LLM_BASE_URL, "
-                            f"else OmniRoute at {script.DEFAULT_LLM_URL})")
+                       help=f"OpenAI-compatible chat endpoint for scripts, or '{script.COLAB_LLM}' for Colab's built-in "
+                            f"models (default: $LLM_BASE_URL, else OmniRoute at {script.DEFAULT_LLM_URL})")
         p.add_argument("--llm-model", default=os.environ.get("LLM_MODEL", script.DEFAULT_LLM_MODEL),
                        help=f"model that writes scripts (default: $LLM_MODEL, else {script.DEFAULT_LLM_MODEL})")
         p.add_argument("--llm-fallback", default=os.environ.get("LLM_FALLBACK_MODELS", script.FALLBACK_LLM_MODELS),
@@ -567,6 +602,11 @@ def parse_args():
     add_llm(convert)
     convert.add_argument("--script", action="store_true",
                          help="multi-voice: an LLM splits narration from dialogue and each speaker gets a voice")
+    convert.add_argument("--dialogue-engine", choices=["kokoro", "chatterbox"], default="kokoro",
+                         help="chatterbox: emotional quotes (shouting, laughing, sobbing ...) are spoken with "
+                              "feeling by Chatterbox in the character's voice; needs --script and an NVIDIA GPU "
+                              "(pip install chatterbox-tts)")
+    convert.add_argument("--chatterbox-device", default="cuda", help="torch device for Chatterbox (default cuda)")
     convert.add_argument("--voice", help="voice, or narrator's voice with --script "
                                          "(default: bm_george for kokoro, Freya for ollama)")
     convert.add_argument("--chapters", help="only these chapters, e.g. 1-3 for a test (numbers as in the check report)")

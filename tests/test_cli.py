@@ -67,5 +67,34 @@ class CastTests(unittest.TestCase):
             self.assertEqual(script.voice_gender(script.voice_for(script.load_cast(path), "Su Yan")), "female")
 
 
+class ExpressiveDialogueTests(unittest.TestCase):
+    def test_emotional_jobs_go_to_chatterbox_in_the_characters_copied_voice(self):
+        kokoro_jobs, chatterbox_jobs, loads = [], [], []
+
+        class FakeSpeaker:
+            def __init__(self, device):
+                loads.append(device)
+
+            def speak(self, reference, exaggeration, text, wav):
+                chatterbox_jobs.append((reference.name, exaggeration, text, wav))
+
+        with tempfile.TemporaryDirectory() as tmp:
+            refs = Path(tmp) / "voices"
+            speak = cli.with_expressive_dialogue(kokoro_jobs.extend, refs, "cuda", FakeSpeaker)
+            speak([("bm_george", 0.95, "He looked up.", "a.wav")])
+            self.assertEqual(loads, [])                                  # no emotion: Chatterbox not loaded
+            speak([("bm_george", 0.95, "He looked up.", "b.wav"),
+                   (script.expressive_voice("bm_lewis", 0.9), 1.0, "Get out!", "c.wav"),
+                   (script.expressive_voice("bm_lewis", 0.7), 1.0, "Please...", "d.wav")])
+            self.assertEqual(loads, ["cuda"])
+            self.assertEqual([job[2] for job in kokoro_jobs],            # narration, then Lewis's reference clip
+                             ["He looked up.", "He looked up.", cli.audio.REFERENCE_TEXT])
+            self.assertEqual(kokoro_jobs[-1][0], "bm_lewis")
+            self.assertEqual(chatterbox_jobs, [("ref-bm_lewis.wav", 0.9, "Get out!", "c.wav"),
+                                               ("ref-bm_lewis.wav", 0.7, "Please...", "d.wav")])
+            speak([(script.expressive_voice("bm_lewis", 0.9), 1.0, "Again!", "e.wav")])
+            self.assertEqual(loads, ["cuda"])                            # loaded once
+
+
 if __name__ == "__main__":
     unittest.main()

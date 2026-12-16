@@ -43,19 +43,27 @@ def synthesize(client, model, voice, text, out_path, retries=3):
             time.sleep(2 ** attempt)
 
 
-def kokoro_engine(model_path, voices_path, threads=0):
-    """Load Kokoro (kokoro-onnx) from its model and voices files; runs on CPU, no server needed.
+def onnx_providers(device):
+    """onnxruntime providers for 'cpu' or 'cuda' (an NVIDIA GPU, e.g. on Colab; needs onnxruntime-gpu)."""
+    return ["CUDAExecutionProvider", "CPUExecutionProvider"] if device == "cuda" else ["CPUExecutionProvider"]
 
-    `threads` limits the CPU threads it uses (0: onnxruntime's default, all of them).
+
+def kokoro_engine(model_path, voices_path, threads=0, device="cpu"):
+    """Load Kokoro (kokoro-onnx) from its model and voices files; no server needed.
+
+    `threads` limits the CPU threads it uses (0: onnxruntime's default, all of them);
+    `device` 'cuda' runs it on an NVIDIA GPU.
     """
     import onnxruntime as rt
     from kokoro_onnx import Kokoro   # optional dependency: only needed for --engine kokoro
     for path in (model_path, voices_path):
         if not Path(path).is_file():
             raise FileNotFoundError(f"Kokoro file not found: {path}")
+    if device == "cuda" and hasattr(rt, "preload_dlls"):
+        rt.preload_dlls()   # use the CUDA/cuDNN libraries pip installed (e.g. with torch)
     options = rt.SessionOptions()
     options.intra_op_num_threads = threads
-    session = rt.InferenceSession(str(model_path), sess_options=options, providers=["CPUExecutionProvider"])
+    session = rt.InferenceSession(str(model_path), sess_options=options, providers=onnx_providers(device))
     return Kokoro.from_session(session, str(voices_path))
 
 
@@ -109,6 +117,35 @@ class KokoroPool:
 
     def close(self):
         self.pool.shutdown()
+
+
+# Chatterbox (Resemble AI, MIT) speaks emotional dialogue. It copies a voice from a short
+# reference clip, so each character's clip is their Kokoro voice reading this neutral passage.
+REFERENCE_TEXT = ("The road wound slowly up the hillside, past quiet farms and old stone walls. "
+                  "Nobody hurried here. The morning light was soft, and there was time enough for everything.")
+CHATTERBOX_CFG = 0.3   # lower guidance: slower, more dramatic delivery (Chatterbox's advice for emotion)
+
+
+class ChatterboxSpeaker:
+    """Chatterbox on a GPU, loaded once; speaks text in a reference clip's voice."""
+
+    def __init__(self, device="cuda"):
+        from chatterbox.tts import ChatterboxTTS   # optional: only for --dialogue-engine chatterbox
+        self.model = ChatterboxTTS.from_pretrained(device=device)
+        self.reference = None
+
+    def speak(self, reference_wav, exaggeration, text, out_path):
+        """Write one WAV of `text` in `reference_wav`'s voice; keep an existing one (resume)."""
+        if out_path.exists() and out_path.stat().st_size > 0:
+            return
+        import torchaudio
+        if self.reference != reference_wav:   # the voice changes: re-read its clip
+            self.model.prepare_conditionals(str(reference_wav), exaggeration=exaggeration)
+            self.reference = reference_wav
+        wav = self.model.generate(text, exaggeration=exaggeration, cfg_weight=CHATTERBOX_CFG)
+        tmp = out_path.with_name(out_path.stem + ".part.wav")
+        torchaudio.save(str(tmp), wav.cpu(), self.model.sr)
+        tmp.replace(out_path)
 
 
 def run_ffmpeg(*args):

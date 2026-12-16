@@ -15,6 +15,7 @@ import re
 import time
 from collections import Counter
 from pathlib import Path
+from types import SimpleNamespace
 
 import audio
 import pinyin
@@ -117,8 +118,29 @@ def marked_paragraph(paragraph, segments):
 
 # ---------- LLM ----------
 
+COLAB_LLM = "colab"   # --llm-url colab: Colab's built-in Gemini, no key (free with Colab Pro)
+
+
+class ColabChat:
+    """Colab's built-in models (google.colab.ai) behind the client.chat.completions.create(...)
+    call the OpenAI client has, so scripts can be written in a Colab notebook with no API key."""
+
+    def __init__(self, ai=None):
+        if ai is None:
+            from google.colab import ai   # only exists inside Colab
+        self.ai = ai
+        self.chat = SimpleNamespace(completions=SimpleNamespace(create=self.create))
+
+    def create(self, model, messages, **_):
+        text = self.ai.generate_text("\n\n".join(m["content"] for m in messages), model_name=model)
+        return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content=text))])
+
+
 def llm_client(base_url, key_file=None):
-    """OpenAI-compatible chat client; the key comes from LLM_API_KEY or `key_file`."""
+    """OpenAI-compatible chat client; the key comes from LLM_API_KEY or `key_file`.
+    `colab` instead uses Colab's built-in models (ColabChat)."""
+    if base_url == COLAB_LLM:
+        return ColabChat()
     from openai import OpenAI
     key = os.environ.get("LLM_API_KEY", "")
     if key_file:
@@ -526,11 +548,48 @@ def delivery_speed(delivery):
     return 1.0
 
 
-def plan_script(lines, cast, titles, fixes, speed=1.0):
+# ---------- Expressive dialogue (Chatterbox) ----------
+# Kokoro reads every line flatly. With --dialogue-engine chatterbox, a quote whose delivery shows
+# emotion is spoken by Chatterbox instead, in a copy of the speaker's Kokoro voice, so the character
+# keeps their voice and gains the feeling. Calm quotes and narration stay with Kokoro (fast, free).
+EXPRESSIVE_PREFIX = "cb:"
+STRONG = re.compile(r"(?i)shout|yell|scream|roar|furious|rage|angry|anger|bellow|howl")
+LIVELY = re.compile(r"(?i)excit|laugh|triumph|glee|mock|sneer|taunt|arrogan|sarcas|frantic|panic|urgent|"
+                    r"astonish|shock|disbelie|cold|icy|threat|menac")
+TENDER = re.compile(r"(?i)sad|cry|sob|whisper|tremb|fear|afraid|plead|beg|grief|tear|desperat|pain|anguish")
+
+
+def delivery_exaggeration(delivery):
+    """How much emotion Chatterbox puts into a line (0.5 is its neutral), from the line's delivery;
+    None for a calm line, which Kokoro reads."""
+    if STRONG.search(delivery or ""):
+        return 0.9
+    if LIVELY.search(delivery or ""):
+        return 0.75
+    if TENDER.search(delivery or ""):
+        return 0.7
+    return None
+
+
+def expressive_voice(voice, exaggeration):
+    """The plan's voice for a line Chatterbox speaks: 'cb:<Kokoro voice to copy>:<exaggeration>'."""
+    return f"{EXPRESSIVE_PREFIX}{voice}:{exaggeration}"
+
+
+def parse_expressive_voice(voice):
+    """(Kokoro voice, exaggeration) for an expressive voice; None for a plain Kokoro voice."""
+    if not voice.startswith(EXPRESSIVE_PREFIX):
+        return None
+    name, _, exaggeration = voice[len(EXPRESSIVE_PREFIX):].rpartition(":")
+    return name, float(exaggeration)
+
+
+def plan_script(lines, cast, titles, fixes, speed=1.0, expressive=False):
     """Turn a script into [(voice, speed, text to speak) | ms of silence], titles first.
 
     Each line is spoken sentence by sentence (textprep.sentence_plan); `speed` is the base
-    speed, nudged per line by its delivery.
+    speed, nudged per line by its delivery. With `expressive`, emotional quotes get an
+    expressive voice (Chatterbox, which has no speed setting).
     """
     narrator = voice_for(cast, NARRATOR)
     plan = []
@@ -545,6 +604,9 @@ def plan_script(lines, cast, titles, fixes, speed=1.0):
         if not re.search(r"\w", text):
             continue
         voice, line_speed = voice_for(cast, line["speaker"]), round(speed * delivery_speed(line.get("delivery")), 3)
+        exaggeration = delivery_exaggeration(line.get("delivery")) if expressive and voice != narrator else None
+        if exaggeration is not None:
+            voice, line_speed = expressive_voice(voice, exaggeration), 1.0
         plan += [item if isinstance(item, int) else (voice, line_speed, item)
                  for item in textprep.sentence_plan(text)]
         plan.append(int(line.get("pause_after_ms", DEFAULT_PAUSE_MS)))
