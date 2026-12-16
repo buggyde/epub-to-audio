@@ -204,10 +204,10 @@ def ffmeta_escape(value):
     return re.sub(r"([=;#\\\n])", r"\\\1", value)
 
 
-def write_chapter_metadata(title, album, author, chapters, path):
-    """Write an FFMETADATA file. `chapters` is [(chapter title, duration in ms)]."""
-    lines = [";FFMETADATA1", f"title={ffmeta_escape(title)}", f"album={ffmeta_escape(album)}",
-             f"artist={ffmeta_escape(author)}", f"album_artist={ffmeta_escape(author)}", "genre=Audiobook"]
+def write_ffmetadata(tags, chapters, path):
+    """Write an FFMETADATA file: global `tags` ({key: value}, see package.book_tags) and
+    `chapters` [(chapter title, duration in ms)]."""
+    lines = [";FFMETADATA1"] + [f"{key}={ffmeta_escape(str(value))}" for key, value in tags.items() if value]
     start = 0
     for chapter_title, length in chapters:
         lines += ["[CHAPTER]", "TIMEBASE=1/1000", f"START={start}",

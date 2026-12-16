@@ -26,6 +26,7 @@ from ebooklib import epub
 import audio
 import pinyin
 import profiles
+import package
 import pronounce
 import script
 import textprep
@@ -532,8 +533,8 @@ def cmd_convert(args):
                 print(f"      about {format_duration(chars_left / rate)} left", flush=True)
 
         metadata = work_dir / f"part{part}.ffmeta"
-        label = f"{title}, Part {part}" if part_count > 1 else title
-        audio.write_chapter_metadata(label, title, author, marks, metadata)
+        tags = package.book_tags(book_info(args, title, author), part, part_count, part_first, part_last)
+        audio.write_ffmetadata(tags, marks, metadata)
         audio.build_m4b(files, metadata, cover, out)
         metadata.unlink()
         print(f"Wrote {out}")
@@ -543,6 +544,37 @@ def cmd_convert(args):
 
     if not args.keep_work and not any(p.suffix in (".m4a", ".wav") for p in work_dir.iterdir()):
         shutil.rmtree(work_dir)
+
+
+def book_info(args, title, author):
+    """What the audiobook says about itself: the EPUB's title and author unless given on the command line."""
+    return package.BookInfo(title=args.title or title, author=args.author or author or "Unknown",
+                            narrator=args.narrator, series=args.series or "", description=args.description or "",
+                            year=args.year or "", translator=args.translator or "")
+
+
+def cmd_package(args):
+    """Copy finished parts into <library>/<Author>/<Series>/<Part>/ with full details and side files."""
+    require_ffmpeg()
+    book, title, author, chapters, _, _, _ = prepare(args)
+    info = book_info(args, title, author)
+    out_dir = args.out_dir or args.epub.parent
+    parts = package.find_parts(out_dir, args.epub.stem)
+    if not parts:
+        sys.exit(f"No finished parts of {args.epub.stem} in {out_dir}")
+    part_count = -(-len(chapters) // args.per_file)
+    library = args.library or out_dir / "Library"
+    cast_file, script_dir = cast_path_for(args), script_dir_for(args)
+    for part, m4b in parts.items():
+        first, last = (part - 1) * args.per_file + 1, min(part * args.per_file, len(chapters))
+        folder = package.library_folder(library, info, part, part_count, first, last)
+        name = package.safe_name(f"{info.title} - {package.part_label(part, part_count, first, last)}") + ".m4b"
+        out = package.copy_into_library(m4b, folder, package.book_tags(info, part, part_count, first, last), name)
+        package.write_side_files(folder, info, part, part_count, textprep.cover_image(book))
+        if cast_file.exists():
+            rows = script.cast_summary(script.load_cast(cast_file), script_dir, range(first, last + 1))
+            (folder / "Characters.txt").write_text(script.format_cast_summary(rows), encoding="utf-8")
+        print(f"{out}")
 
 
 # ---------- CLI ----------
@@ -586,6 +618,16 @@ def parse_args():
                        help="where per-sentence speech is written before it is joined into a chapter "
                             "(default: the work folder; a local disk when --out-dir is a synced drive)")
 
+    def add_details(p):
+        p.add_argument("--title", help="book title (default: from the EPUB)")
+        p.add_argument("--author", help="author (default: from the EPUB)")
+        p.add_argument("--narrator", default=package.DEFAULT_NARRATOR, help="narrator shown by players")
+        p.add_argument("--series", help="series name (default: the title)")
+        p.add_argument("--description", help="short description shown by players")
+        p.add_argument("--year", help="year first published")
+        p.add_argument("--translator", help="translator, for translated books")
+        p.add_argument("--per-file", type=int, default=100, help="chapters per .m4b file (default 100)")
+
     def add_llm(p):
         p.add_argument("--llm-url", default=os.environ.get("LLM_BASE_URL", script.DEFAULT_LLM_URL),
                        help=f"OpenAI-compatible chat endpoint for scripts, or '{script.COLAB_LLM}' for Colab's built-in "
@@ -615,9 +657,7 @@ def parse_args():
     convert.add_argument("--voice", help="voice, or narrator's voice with --script "
                                          "(default: bm_george for kokoro, Freya for ollama)")
     convert.add_argument("--chapters", help="only these chapters, e.g. 1-3 for a test (numbers as in the check report)")
-    convert.add_argument("--per-file", type=int, default=100, help="chapters per .m4b file (default 100)")
-    convert.add_argument("--title", help="book title (default: from the EPUB)")
-    convert.add_argument("--author", help="author (default: from the EPUB)")
+    add_details(convert)
     convert.add_argument("--keep-work", action="store_true", help="keep per-chapter audio after each part is built")
 
     scr = sub.add_parser("script", help="write multi-voice scripts and the cast file, without speaking")
@@ -631,6 +671,14 @@ def parse_args():
                                             "to the fixes file for you to check")
     add_common(pron)
     add_llm(pron)
+
+    pack = sub.add_parser("package", help="copy finished parts into an audiobook library folder "
+                                          "(<Author>/<Series>/<Part>/) with full details, cover and side files")
+    add_common(pack)
+    add_details(pack)
+    pack.add_argument("--out-dir", type=Path, help="where the finished parts are (default: next to the EPUB)")
+    pack.add_argument("--library", type=Path, help="library folder (default: <out-dir>/Library)")
+    pack.add_argument("--cast", type=Path, help="cast file, for the character list (default: as convert)")
 
     sample = sub.add_parser("sample", help="speak the same short passage in each voice, to compare them")
     add_common(sample)
@@ -653,7 +701,7 @@ def parse_args():
 def main():
     args = parse_args()
     {"check": cmd_check, "convert": cmd_convert, "sample": cmd_sample, "script": cmd_script,
-     "pronounce": cmd_pronounce}[args.command](args)
+     "pronounce": cmd_pronounce, "package": cmd_package}[args.command](args)
 
 
 if __name__ == "__main__":

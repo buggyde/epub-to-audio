@@ -533,6 +533,52 @@ def identify_new_speakers(client, models, new_names, known_names, lines):
     return {}, {}
 
 
+def cached_scripts(script_dir, numbers=None):
+    """{chapter number: lines} from the script cache (the newest file per chapter), optionally only `numbers`."""
+    newest = {}
+    for path in Path(script_dir).glob("ch*.json"):
+        match = re.match(r"ch(\d+)-", path.name)
+        number = int(match[1]) if match else None
+        if number is None or (numbers is not None and number not in numbers):
+            continue
+        if number not in newest or path.stat().st_mtime > newest[number].stat().st_mtime:
+            newest[number] = path
+    return {n: json.loads(p.read_text(encoding="utf-8")) for n, p in sorted(newest.items())}
+
+
+def cast_summary(cast, script_dir, numbers=None):
+    """Every speaker in the cached scripts, most lines first:
+    [(name, voice, voice's gender, gender from their lines, lines, first chapter, last chapter)]."""
+    counts, chapters, spoken = Counter(), {}, []
+    for number, lines in cached_scripts(script_dir, numbers).items():
+        for line in lines:
+            if line.get("speaker") and line["speaker"] != NARRATOR and not line.get("scene_break"):
+                spoken.append(line)
+                counts[line["speaker"]] += 1
+                chapters.setdefault(line["speaker"], []).append(number)
+    genders = speaker_genders(spoken)
+    rows = []
+    for name, count in counts.most_common():
+        voice = voice_for(cast, name) if speaker_key(name) in cast else "?"
+        rows.append((name, voice, voice_gender(voice) or "?", genders.get(name, "unknown"), count,
+                     min(chapters[name]), max(chapters[name])))
+    return rows
+
+
+def format_cast_summary(rows):
+    """The cast as a readable table, with voices of the wrong gender and shared voices pointed out."""
+    out = [f"{'Character':28} {'Voice':26} {'Lines':>5}  Chapters"]
+    users = {}
+    for name, voice, voice_sex, sex, count, first, last in rows:
+        note = "  (voice is the wrong gender)" if sex in ("male", "female") and voice_sex not in ("?", sex) else ""
+        out.append(f"{name[:28]:28} {voice[:26]:26} {count:5}  {first}-{last}{note}")
+        users.setdefault(voice, []).append(name)
+    shared = [f"  {voice}: {', '.join(names)}" for voice, names in users.items() if len(names) > 1]
+    if shared:
+        out += ["", "Voices shared by more than one character:"] + shared
+    return "\n".join(out) + "\n"
+
+
 # ---------- Speaking ----------
 
 SLOWER = re.compile(r"(?i)whisper|quiet|soft|slow|sad|solemn|grave|weak|tired|hesitant|dazed|confused")
