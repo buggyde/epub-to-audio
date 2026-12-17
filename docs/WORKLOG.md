@@ -306,3 +306,16 @@ chapters (scripts and cast are in Drive). The owner chose to leave chapters 1-10
 now. Test note: ffmpeg 6.1's silenceremove never finishes on audio with no silence at either end
 (a pure test tone); real speech always has some, so tests pad their tones.
 
+### 2026-12-17: Part 02 (chapters 101-200) with the check before joining
+
+Prescan stalled at chapter 177 when Colab's Gemini quota ran out (all three models); it came back
+around 06:30 UTC. Chapters 153-176 were scripted by gemini-3.5-flash-lite: 27% unnamed speakers vs
+20-25% for 3.6-flash, accepted. Recording 07:18-13:09 with one restart (the Colab tab closed at
+10:40; resumed from chapter 170). Check report: 100 chapters, 57 flagged, 39 fixed or fine
+(21 fine on their own, 9 new Chatterbox takes, 9 Kokoro instead), 18 left, mostly false alarms on
+names and made-up terms ("Yan Mo said," x6, "Thunderbolt Devilfire Bead?"). Owner approved the fix:
+the check no longer counts character names from the cast file (`listen.name_tokens`) or words rarer
+than zipf 2.5 in English (`listen.counted`), for both `convert --check` and `listen`.
+Colab restarts no longer need browser uploads: `colab-bundle.zip` in the book's Drive folder holds
+code.zip and the colab/drive scripts; cell 2 mounts Drive and unpacks it.
+

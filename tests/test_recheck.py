@@ -51,6 +51,25 @@ class SoundEffectTests(unittest.TestCase):
         self.assertTrue(listen.flagged(listen.Sentence(text="We are leaving now!", voice=ANGRY, heard=0.5)))
 
 
+class NameAndRareWordTests(unittest.TestCase):
+    """The false alarms in Martial World Part 02's check report."""
+
+    def heard(self, text, said, names=()):
+        ignore = listen.name_tokens(names)
+        return listen.align([listen.Sentence(text=text, voice="bm_george")], words(said), 0.0, None, ignore)[0], ignore
+
+    def test_names_and_made_up_words_are_not_counted(self):
+        for text, said, names in (("Yan Mo said,", "said", ["Yan Mo"]),
+                                  ("Thunderbolt Devilfire Bead?", "Thunderbolt Devil Fire Bead", []),
+                                  ("Fatebound Heartcrush Bug?", "Fate bound heart crush bug", [])):
+            sentence, ignore = self.heard(text, said, names)
+            self.assertFalse(listen.flagged(sentence, ignore), text)
+
+    def test_real_clipping_is_still_flagged(self):
+        sentence, ignore = self.heard("You court death!", "death")
+        self.assertTrue(listen.flagged(sentence, ignore))
+
+
 class RetakeTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()

@@ -187,7 +187,8 @@ sentence with too few of its words heard (see the listening check below) is chec
 its own, then re-spoken: an emotional Chatterbox line gets two fresh takes and, if it is still
 cut short, Kokoro says it in the character's voice (calmer, every word there); a Kokoro line
 gets one take at a slightly different speed. A word said over and over ("Tsee Tsee Tsee!") is
-a sound effect, never a mistake. Next to each part:
+a sound effect, never a mistake. Character names (from the cast file) and made-up words rarer than everyday
+English ("Devilfire") don't count either: the recogniser spells them its own way. Next to each part:
 - `<part> - check.txt`: every flagged line, what was done, and the few still worth a listen;
 - `<part> - chapters.zip`: each chapter's `.m4a`, plus every sentence as lossless FLAC with
   `plan.json` (pauses, voices, text) and `check.json`, so one line can be fixed later without

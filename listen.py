@@ -16,6 +16,7 @@ from pathlib import Path
 from xml.sax.saxutils import escape, quoteattr
 
 import numpy as np
+from wordfreq import zipf_frequency
 
 import script
 
@@ -23,6 +24,7 @@ PARAGRAPH_GAP_MS = 600        # a pause this long in the plan ends a paragraph (
 MIN_HEARD = 0.5               # a sentence of 3+ words with less than half its words heard is flagged
 MIN_HEARD_EXPRESSIVE = 0.7    # Chatterbox lines are held to a higher bar: they are the ones that go wrong
 SAMPLE_RATE = 16000           # what Whisper listens at
+RARE_ZIPF = 2.5               # rarer than this in English (Devilfire, Heartcrush): the recogniser spells it its own way
 
 
 @dataclass
@@ -64,6 +66,18 @@ def respelling_tokens(fixes):
     return {word for said in fixes.say_as.values() for word in tokens(said or "")}
 
 
+def name_tokens(names):
+    """Words of character names ('Yan Mo' -> yan, mo): the recogniser writes them its own way, so a
+    short 'Yan Mo said,' looked two-thirds missing in Part 02's check."""
+    return {word for name in names for word in tokens(name)}
+
+
+def counted(word, ignore):
+    """Whether a word counts towards a sentence's share heard: not a name or respelling the recogniser
+    can't write back, and not a made-up word ('Thunderbolt Devilfire Bead')."""
+    return word not in ignore and zipf_frequency(word, "en") >= RARE_ZIPF
+
+
 def plan_sentences(plan):
     """The sentences of a convert plan [(voice, speed, text) | ms of silence], with paragraph ends."""
     sentences = []
@@ -102,9 +116,9 @@ def align(sentences, heard, chapter_start=0.0, chapter_end=None, ignore=frozense
     for i, sentence in enumerate(sentences):
         mine = [k for k in range(len(expected)) if owner[k] == i]
         hits = [matched[k] for k in mine if k in matched]
-        counted = [k for k in mine if expected[k] not in ignore]
-        total = len(counted)
-        sentence.heard = sum(k in matched for k in counted) / total if total else 1.0
+        kept = [k for k in mine if counted(expected[k], ignore)]
+        total = len(kept)
+        sentence.heard = sum(k in matched for k in kept) / total if total else 1.0
         if hits:
             sentence.start, sentence.end = heard[min(hits)][1], heard[max(hits)][2]
             sentence.heard_text = " ".join(w for w, s, e in heard if s >= sentence.start - 0.01
@@ -135,7 +149,7 @@ def sound_effect(text):
 
 def flagged(sentence, ignore=frozenset()):
     """Whether a sentence should be listened to: too few of its words were heard."""
-    if len([w for w in tokens(sentence.text) if w not in ignore]) < 3 or sound_effect(sentence.text):
+    if len([w for w in tokens(sentence.text) if counted(w, ignore)]) < 3 or sound_effect(sentence.text):
         return False
     limit = MIN_HEARD_EXPRESSIVE if script.parse_expressive_voice(sentence.voice) else MIN_HEARD
     return sentence.heard < limit

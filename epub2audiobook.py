@@ -290,10 +290,16 @@ def speak_chapter(speak_all, engine_id, args, number, plan, work_dir, checker=No
     return out
 
 
+def check_ignore(args, fixes):
+    """Words a listening check doesn't count: the fixes file's respellings and the cast's names."""
+    cast = script.load_cast(cast_path_for(args)) if args.script else {}
+    return listen.respelling_tokens(fixes) | listen.name_tokens(name for name, _ in cast.values())
+
+
 def chapter_checker(args, speak_all, engine_id, work_dir, fixes):
     """A checker for speak_chapter: Whisper hears each chapter and bad lines are re-spoken (recheck.py)."""
     model = listen.load_model(args.whisper_model, args.check_device)
-    ignore = listen.respelling_tokens(fixes)
+    ignore = check_ignore(args, fixes)
 
     def hear(path):
         return listen.transcribe(model, path)
@@ -644,7 +650,7 @@ def cmd_listen(args):
     args.voice = args.voice or ENGINE_VOICES["kokoro"][0]
     starts = textprep.section_starts(chapters)
     model = listen.load_model(args.whisper_model, args.device)
-    ignore = listen.respelling_tokens(fixes)
+    ignore = check_ignore(args, fixes)
     for part, m4b in parts.items():
         first = (part - 1) * args.per_file + 1
         marks = listen.chapter_marks(m4b)
