@@ -191,7 +191,8 @@ a sound effect, never a mistake. Character names (from the cast file) and made-u
 English ("Devilfire") don't count either: the recogniser spells them its own way. Next to each part:
 - `<part> - check.txt`: every flagged line, what was done, and the few still worth a listen;
 - `<part> - chapters.zip`: each chapter's `.m4a`, plus every sentence as lossless FLAC with
-  `plan.json` (pauses, voices, text) and `check.json`, so one line can be fixed later without
+  `plan.json` (pauses, voices, text), `check.json` and `heard.json` (the words heard and their times:
+  `listen` reuses them for the subtitles and read-along instead of hearing the part again), so one line can be fixed later without
   speaking the chapter again. Without `--check` the chapters are kept there too;
   `--no-archive` deletes them instead (the old behaviour), `--keep-work` leaves them loose.
 

@@ -156,6 +156,8 @@ class ChapterTests(unittest.TestCase):
                 self.assertEqual(sorted(n for n in z.namelist() if n.endswith(".flac")),
                                  ["0001.flac", "0002.flac", "0003.flac"])
                 saved = json.loads(z.read("plan.json"))
+                heard = json.loads(z.read("heard.json"))
+            self.assertEqual([w.strip() for w, _, _ in heard], "Chapter one hundred and one. Tie him up right now!".split())
             self.assertEqual([item.get("pause_ms") or item["file"] for item in saved],
                              ["0001.flac", 1500, "0002.flac", 600, "0003.flac", 600])
             self.assertEqual(recheck.chapter_fixes(work, 101)[0].text, "Tie him up right now!")
@@ -168,6 +170,7 @@ class ChapterTests(unittest.TestCase):
             with zipfile.ZipFile(recheck.sentences_path(work, 101), "w") as z:
                 z.writestr("0001.flac", b"flac")
                 z.writestr("plan.json", "[]")
+                z.writestr("heard.json", json.dumps([[" Halt!", 0.5, 0.9]]))
                 z.writestr("check.json", json.dumps([vars(recheck.Fix(101, "Halt!", ANGRY, 0.2, "still wrong",
                                                                      0.4, "bm_lewis"))]))
             fixes = recheck.chapter_fixes(work, 101)
@@ -178,10 +181,13 @@ class ChapterTests(unittest.TestCase):
             recheck.archive_part([chapter], [101], work, archive)
             with zipfile.ZipFile(archive) as z:
                 self.assertEqual(sorted(z.namelist()), ["chapters/ch00101-abc.m4a", "sentences/ch00101/0001.flac",
-                                                        "sentences/ch00101/check.json",
+                                                        "sentences/ch00101/check.json", "sentences/ch00101/heard.json",
                                                         "sentences/ch00101/plan.json"])
             self.assertFalse(chapter.exists())
             self.assertFalse(recheck.sentences_path(work, 101).exists())
+            self.assertEqual(recheck.saved_heard(archive, 101, 600.0), [(" Halt!", 600.5, 600.9)])
+            self.assertIsNone(recheck.saved_heard(archive, 102, 0.0))
+            self.assertIsNone(recheck.saved_heard(work / "missing.zip", 101, 0.0))
 
     def test_finish_part_without_archive_deletes_chapters(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -192,6 +198,18 @@ class ChapterTests(unittest.TestCase):
             cli.finish_part(args, work / "Book - Part 1.m4b", [chapter], range(1, 2), work)
             self.assertFalse(chapter.exists())
             self.assertFalse(list(work.glob("*.zip")))
+
+
+class ArgvTests(unittest.TestCase):
+    def test_commands_take_their_own_argv(self):
+        """A notebook runs two commands side by side (record one part, script the next), so neither may
+        read the shared sys.argv."""
+        with tempfile.TemporaryDirectory() as tmp:
+            book = Path(tmp) / "Book.epub"
+            book.write_bytes(b"x")
+            with mock.patch.object(sys, "argv", ["epub2audiobook.py", "check", "other.epub"]):
+                args = cli.parse_args(["script", str(book), "--chapters", "301-400"])
+        self.assertEqual((args.command, args.epub.name, args.chapters), ("script", "Book.epub", "301-400"))
 
 
 class SelectedPartsTests(unittest.TestCase):

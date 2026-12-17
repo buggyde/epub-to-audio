@@ -649,7 +649,7 @@ def cmd_listen(args):
     parts = selected_parts(args, out_dir)
     args.voice = args.voice or ENGINE_VOICES["kokoro"][0]
     starts = textprep.section_starts(chapters)
-    model = listen.load_model(args.whisper_model, args.device)
+    model = None   # loaded only if a chapter wasn't heard by convert --check
     ignore = check_ignore(args, fixes)
     for part, m4b in parts.items():
         first = (part - 1) * args.per_file + 1
@@ -657,11 +657,15 @@ def cmd_listen(args):
         numbers = range(first, first + len(marks))
         cleaned = {n: textprep.clean_chapter(chapters[n - 1], profile, fixes.drops) for n in numbers}
         texts = {n: textprep.speech_text(cleaned[n], fixes, starts[n - 1]) for n in numbers}
-        done = []
+        done, archive, reused = [], Path(f"{m4b.with_suffix('')} - chapters.zip"), 0
         for (mark, start, end), number in zip(marks, numbers):
             plan = plan_chapter(args, number, cleaned, starts, texts, fixes, args.dialogue_engine == "chatterbox")
-            sentences = listen.align(listen.plan_sentences(plan), listen.transcribe(model, m4b, start, end),
-                                     start, end, ignore)
+            heard = recheck.saved_heard(archive, number, start)
+            reused += heard is not None
+            if heard is None:
+                model = model or listen.load_model(args.whisper_model, args.device)
+                heard = listen.transcribe(model, m4b, start, end)
+            sentences = listen.align(listen.plan_sentences(plan), heard, start, end, ignore)
             for sentence in sentences:
                 sentence.display = listen.display_text(sentence.text, fixes)
             done.append(listen.Chapter(mark, start, end, sentences))
@@ -673,12 +677,13 @@ def cmd_listen(args):
         Path(f"{base}.txt").write_text(listen.plain_text(done), encoding="utf-8")
         listen.write_readalong_epub(Path(f"{base} - read-along.epub"), m4b.stem, info.author, done, m4b,
                                     textprep.cover_image(book))
-        print(f"Wrote {base}.listening.txt, .vtt, .txt and - read-along.epub")
+        print(f"Wrote {base}.listening.txt, .vtt, .txt and - read-along.epub "
+              f"({reused} of {len(done)} chapters timed from convert --check, no second listen)")
 
 
 # ---------- CLI ----------
 
-def parse_args():
+def parse_args(argv=None):
     parser = argparse.ArgumentParser(description="Turn an EPUB into M4B audiobooks with Ollama speech.")
     sub = parser.add_subparsers(dest="command", required=True)
 
@@ -812,7 +817,7 @@ def parse_args():
     sample.add_argument("--chapter", type=int, default=1, help="chapter to take the passage from (default 1)")
     sample.add_argument("--chars", type=int, default=1500, help="approximate passage length (default 1500)")
 
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     if getattr(args, "workers", 1) < 1 or getattr(args, "threads", 0) < 0:
         sys.exit("--workers must be at least 1 and --threads 0 or more")
     if not 0.5 <= getattr(args, "speed", 1.0) <= 2.0:
@@ -822,8 +827,9 @@ def parse_args():
     return args
 
 
-def main():
-    args = parse_args()
+def main(argv=None):
+    """Run one command; `argv` (default: the command line) lets a notebook run commands side by side."""
+    args = parse_args(argv)
     {"check": cmd_check, "convert": cmd_convert, "sample": cmd_sample, "script": cmd_script,
      "pronounce": cmd_pronounce, "package": cmd_package,
      "listen": cmd_listen}[args.command](args)

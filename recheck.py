@@ -45,9 +45,10 @@ def heard_alone(hear, wav, text, voice, ignore):
     return listen.align([listen.Sentence(text=text, voice=voice)], hear(wav), 0.0, None, ignore)[0]
 
 
-def flagged_sentences(hear, chapter_audio, plan, ignore):
-    """[(index among the plan's sentences, aligned Sentence)] for sentences the chapter check flags."""
-    sentences = listen.align(listen.plan_sentences(plan), hear(chapter_audio), 0.0, None, ignore)
+def flagged_sentences(heard, plan, ignore):
+    """[(index among the plan's sentences, aligned Sentence)] for sentences the chapter check flags,
+    given the words heard in the whole chapter."""
+    sentences = listen.align(listen.plan_sentences(plan), heard, 0.0, None, ignore)
     return [(i, s) for i, s in enumerate(sentences) if listen.flagged(s, ignore)]
 
 
@@ -90,16 +91,19 @@ def sentence_indexes(pieces):
 def check_and_fix(hear, speak_all, engine_id, number, plan, pieces, jobs, draft, chunk_dir, ignore, bitrate):
     """Check the encoded chapter `draft`; re-speak flagged lines and re-encode it if any changed.
 
-    Returns (pieces, jobs, fixes) with the kept takes in place."""
+    Returns (pieces, jobs, fixes, heard): the kept takes in place, and the words heard in the final
+    chapter with their times (kept so the read-along and subtitles needn't hear it again)."""
     pieces, jobs, fixes = list(pieces), list(jobs), []
     where = sentence_indexes(pieces)
-    for index, sentence in flagged_sentences(hear, draft, plan, ignore):
+    heard = hear(draft)
+    for index, sentence in flagged_sentences(heard, plan, ignore):
         kept, action, heard = fix_sentence(hear, speak_all, jobs[index], engine_id, chunk_dir, ignore)
         fixes.append(Fix(number, sentence.text, sentence.voice, sentence.heard, action, heard, kept[0]))
         jobs[index], pieces[where[index]] = kept, kept[3]
     if any(fix.action != "fine on its own" for fix in fixes):   # a take was re-spoken
         audio.encode_chapter(pieces, draft, bitrate)
-    return pieces, jobs, fixes
+        heard = hear(draft)   # the times moved
+    return pieces, jobs, fixes, heard
 
 
 def flac_bytes(wav):
@@ -111,9 +115,9 @@ def flac_bytes(wav):
     return buffer.getvalue()
 
 
-def save_sentences(pieces, jobs, fixes, path):
-    """Write a chapter's sentences as FLAC, with plan.json (pauses, files, voices, text) and the check
-    results, into the zip `path`."""
+def save_sentences(pieces, jobs, fixes, heard, path):
+    """Write a chapter's sentences as FLAC, with plan.json (pauses, files, voices, text), the check
+    results and heard.json (words heard in the finished chapter, seconds from its start) into the zip `path`."""
     files = iter(f"{n:04d}.flac" for n in range(1, len(jobs) + 1))
     plan, job_of = [], iter(jobs)
     tmp = path.with_name(path.stem + ".tmp.zip")
@@ -128,6 +132,8 @@ def save_sentences(pieces, jobs, fixes, path):
             plan.append({"file": name, "voice": voice, "speed": speed, "text": text})
         z.writestr("plan.json", json.dumps(plan, ensure_ascii=False, indent=1), compress_type=zipfile.ZIP_DEFLATED)
         z.writestr("check.json", json.dumps([asdict(f) for f in fixes], ensure_ascii=False, indent=1),
+                   compress_type=zipfile.ZIP_DEFLATED)
+        z.writestr("heard.json", json.dumps([[w, round(s, 3), round(e, 3)] for w, s, e in heard], ensure_ascii=False),
                    compress_type=zipfile.ZIP_DEFLATED)
     tmp.replace(path)
 
@@ -153,13 +159,25 @@ def build_checked_chapter(hear, speak_all, engine_id, number, plan, out, chunk_d
     speak_all(jobs)
     draft = out.with_name(out.stem + ".draft.m4a")
     audio.encode_chapter(pieces, draft, bitrate)
-    pieces, jobs, fixes = check_and_fix(hear, speak_all, engine_id, number, plan, pieces, jobs, draft,
-                                        chunk_dir, ignore, bitrate)
-    save_sentences(pieces, jobs, fixes, sentences_path(work_dir, number))
+    pieces, jobs, fixes, heard = check_and_fix(hear, speak_all, engine_id, number, plan, pieces, jobs, draft,
+                                               chunk_dir, ignore, bitrate)
+    save_sentences(pieces, jobs, fixes, heard, sentences_path(work_dir, number))
     draft.replace(out)
     for wav in chunk_dir.glob("chunk-*.wav"):   # the kept takes are in the sentences zip now
         wav.unlink()
     return fixes
+
+
+def saved_heard(archive, number, offset):
+    """The words the check heard in chapter `number` ([(word, start s, end s)] shifted by `offset`, its
+    start in the part), from the part's chapters archive; None if it isn't there (an unchecked part)."""
+    if not archive.exists():
+        return None
+    with zipfile.ZipFile(archive) as z:
+        name = f"sentences/ch{number:05d}/heard.json"
+        if name not in z.namelist():
+            return None
+        return [(w, s + offset, e + offset) for w, s, e in json.loads(z.read(name))]
 
 
 def report_text(name, fixes, chapters):

@@ -319,3 +319,15 @@ than zipf 2.5 in English (`listen.counted`), for both `convert --check` and `lis
 Colab restarts no longer need browser uploads: `colab-bundle.zip` in the book's Drive folder holds
 code.zip and the colab/drive scripts; cell 2 mounts Drive and unpacks it.
 
+### 2026-12-17: Part 03 and two speed-ups (owner approved; storage left as is)
+
+Part 03 (201-300) recorded with the name/made-up-word rule: 17 flagged in the first 87 chapters,
+1 left to listen to (Part 02: 57 flagged, 18 left). Two changes for Part 04 on:
+- `convert --check` keeps the words heard in each finished chapter (`heard.json` in the sentences zip,
+  re-heard only when a take changed); `listen` reads them from `<part> - chapters.zip`
+  (`recheck.saved_heard`) and loads Whisper only for chapters without them. Saves ~30 min per part.
+- `main(argv)`/`parse_args(argv)` so commands don't share `sys.argv`; Colab `run_in_background` and
+  `colab/drive/part.py` `make_part(n)` script part n+1 with Gemini while part n records (~50 min
+  saved per part, and Gemini use is spread out). The next part's cast is still checked before it records.
+Storage (about 6.5 GB per part in Drive) left as it is: the owner moves archives off if needed.
+

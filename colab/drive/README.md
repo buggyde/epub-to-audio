@@ -17,6 +17,10 @@ chapter and its sentences go into `<part> - chapters.zip` next to the .m4b.
 5. `%run -i /content/prescan.py`: respellings, then scripts and cast for chapters 1-100, no audio.
 6. `%run -i /content/review.py`: every speaker with voice, gender and line count; fix with
    `set_voice("Name", "bf_emma")` or an alias `set_voice("Name", "Other Name")`.
+From Part 03 on: `%run -i /content/part.py` then `make_part(4)` records part 4 while part 5 is
+scripted in a background thread, then makes its read-along and Library copy (check part 5's cast
+before `make_part(5)`).
+
 7. `%run -i /content/convert.py`: speaks each chapter, Whisper hears it, flagged lines are re-spoken
    (Chatterbox retakes, then Kokoro), and only then are chapters joined; writes `<part> - check.txt`
    and `<part> - chapters.zip`. Re-running resumes.

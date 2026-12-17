@@ -59,7 +59,8 @@ Turns EPUBs into `.m4b` audiobooks with a local Ollama speech model. Owner: Rich
    `audio.ChatterboxSpeaker` (GPU) with the character's Kokoro voice as the reference clip.
 5e. With `--check` (`recheck.py`): each chapter is encoded as a draft, Whisper hears it, flagged lines
    are checked alone, then re-spoken (2 Chatterbox takes, then Kokoro; Kokoro lines once at 0.97 speed);
-   kept takes are saved as FLAC with `plan.json` in `chNNNNN-sentences.zip`. After the join,
+   kept takes are saved as FLAC with `plan.json` and `heard.json` (word times of the finished chapter,
+   reused by `listen`) in `chNNNNN-sentences.zip`. After the join,
    `finish_part` writes `<part> - check.txt` and zips chapters + sentences into `<part> - chapters.zip`
    (`--no-archive` deletes them instead).
 6. `audio.encode_chapter`: one ffmpeg filter graph per chapter (trim edges, pauses,

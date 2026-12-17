@@ -30,12 +30,25 @@ LLM_ARGS = ["--llm-url", "colab", "--llm-model", LLM, "--llm-fallback", FALLBACK
 
 
 def run(*argv):
-    sys.argv = ["epub2audiobook.py", *map(str, argv)]
     try:
-        e2a.main()
+        e2a.main([str(a) for a in argv])
     except SystemExit as stop:
         if stop.code not in (None, 0):
             raise
+
+
+def run_in_background(*argv):
+    """Run a command in a thread, e.g. script the next part with Gemini while this one records on the GPU."""
+    import threading
+
+    def work():
+        try:
+            run(*argv)
+        except BaseException as err:   # shown, not raised: the recording in front must go on
+            print(f"Background {argv[0]} stopped: {err!r}", flush=True)
+    thread = threading.Thread(target=work, daemon=True)
+    thread.start()
+    return thread
 
 
 print("Book folder in Drive:", BOOK_DIR)
