@@ -97,8 +97,8 @@ def check_and_fix(hear, speak_all, engine_id, number, plan, pieces, jobs, draft,
     where = sentence_indexes(pieces)
     heard = hear(draft)
     for index, sentence in flagged_sentences(heard, plan, ignore):
-        kept, action, heard = fix_sentence(hear, speak_all, jobs[index], engine_id, chunk_dir, ignore)
-        fixes.append(Fix(number, sentence.text, sentence.voice, sentence.heard, action, heard, kept[0]))
+        kept, action, share = fix_sentence(hear, speak_all, jobs[index], engine_id, chunk_dir, ignore)
+        fixes.append(Fix(number, sentence.text, sentence.voice, sentence.heard, action, share, kept[0]))
         jobs[index], pieces[where[index]] = kept, kept[3]
     if any(fix.action != "fine on its own" for fix in fixes):   # a take was re-spoken
         audio.encode_chapter(pieces, draft, bitrate)

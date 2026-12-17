@@ -162,6 +162,24 @@ class ChapterTests(unittest.TestCase):
                              ["0001.flac", 1500, "0002.flac", 600, "0003.flac", 600])
             self.assertEqual(recheck.chapter_fixes(work, 101)[0].text, "Tie him up right now!")
 
+    def test_line_fine_on_its_own_keeps_the_chapter_words(self):
+        """Part 04's first chapter: the only flagged line was fine on its own, so nothing was re-encoded,
+        and the words heard in the chapter must still be what is saved (not that line's share)."""
+        plan = [("bm_george", 0.95, "Lin Ming walked into the great hall slowly."), 600]
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp)
+            studio = FakeStudio()
+
+            def hear(path):   # the chapter is misheard; the line alone is clear
+                return words("Lin Ming") if path.suffix == ".m4a" else studio.hear(path)
+
+            with mock.patch.object(recheck.audio, "encode_chapter", lambda p, out, b: out.write_bytes(b"m4a")):
+                fixes = recheck.build_checked_chapter(hear, studio.speak_all, ENGINE, 301, plan, work / "ch00301-x.m4a",
+                                                      work, work, set(), "64k")
+            self.assertEqual([f.action for f in fixes], ["fine on its own"])
+            with zipfile.ZipFile(recheck.sentences_path(work, 301)) as z:
+                self.assertEqual([w.strip() for w, _, _ in json.loads(z.read("heard.json"))], ["Lin", "Ming"])
+
     def test_part_archive_and_report(self):
         with tempfile.TemporaryDirectory() as tmp:
             work = Path(tmp)
